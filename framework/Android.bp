@@ -58,6 +58,11 @@ java_sdk_library {
         ":framework-statsd-sources",
     ],
 
+    libs: [
+        "androidx.annotation_annotation",
+        "modules-utils-build",
+    ],
+
     permitted_packages: [
         "android.app",
         "android.os",
@@ -89,6 +94,15 @@ java_sdk_library {
         "test_com.android.os.statsd",
     ],
     min_sdk_version: "30",
+}
+
+java_api_contribution {
+    name: "framework-statsd-public-stubs",
+    api_surface: "public",
+    api_file: "api/current.txt",
+    visibility: [
+        "//build/orchestrator/apis",
+    ],
 }
 
 // JNI library for StatsLog.write
