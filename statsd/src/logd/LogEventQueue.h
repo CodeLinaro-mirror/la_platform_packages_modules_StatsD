@@ -40,18 +40,12 @@ public:
      */
     std::unique_ptr<LogEvent> waitPop();
 
-    struct Result {
-        bool success = false;
-        int64_t oldestTimestampNs = 0;
-        int32_t size = 0;
-    };
-
     /**
      * Puts a LogEvent ptr to the end of the queue.
      * Returns false on failure when the queue is full, and output the oldest event timestamp
-     * in the queue. Returns true on success and new queue size.
+     * in the queue.
      */
-    Result push(std::unique_ptr<LogEvent> event);
+    bool push(std::unique_ptr<LogEvent> event, int64_t* oldestTimestampNs);
 
 private:
     const size_t mQueueLimit;
