@@ -39,23 +39,22 @@ unique_ptr<LogEvent> LogEventQueue::waitPop() {
     return item;
 }
 
-LogEventQueue::Result LogEventQueue::push(unique_ptr<LogEvent> item) {
-    Result result;
+bool LogEventQueue::push(unique_ptr<LogEvent> item, int64_t* oldestTimestampNs) {
+    bool success;
     {
         std::unique_lock<std::mutex> lock(mMutex);
         if (mQueue.size() < mQueueLimit) {
             mQueue.push(std::move(item));
-            result.success = true;
+            success = true;
         } else {
             // safe operation as queue must not be empty.
-            result.oldestTimestampNs = mQueue.front()->GetElapsedTimestampNs();
-            result.success = false;
+            *oldestTimestampNs = mQueue.front()->GetElapsedTimestampNs();
+            success = false;
         }
-        result.size = mQueue.size();
     }
 
     mCondition.notify_one();
-    return result;
+    return success;
 }
 
 }  // namespace statsd
