@@ -140,7 +140,7 @@ public:
         return mUidMap;
     }
 
-    void dumpStates(int outFd, bool verbose);
+    void dumpStates(int outFd, bool verbose) const;
 
     void informPullAlarmFired(const int64_t timestampNs);
 
@@ -328,6 +328,8 @@ private:
     void updateLogEventFilterLocked() const;
 
     void writeDataCorruptedReasons(ProtoOutputStream& proto);
+
+    bool validateAppBreadcrumbEvent(const LogEvent& event) const;
 
     // Function used to send a broadcast so that receiver for the config key can call getData
     // to retrieve the stored data.
