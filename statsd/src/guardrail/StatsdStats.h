@@ -19,6 +19,7 @@
 #include <log/log_time.h>
 #include <src/guardrail/stats_log_enums.pb.h>
 
+#include <limits>
 #include <list>
 #include <mutex>
 #include <string>
@@ -305,8 +306,6 @@ public:
 
     // Max accepted atom id.
     static const int32_t kMaxAtomTag = 200000;
-
-    static const int64_t kInt64Max = 0x7fffffffffffffffLL;
 
     static const int32_t kMaxLoggedBucketDropEvents = 10;
 
@@ -654,6 +653,11 @@ public:
      */
     void noteAtomError(int atomTag, bool pull = false);
 
+    /**
+     * Increases counter associated with a CounterType.
+     */
+    void noteIllegalState(CounterType error);
+
     /** Report query of restricted metric succeed **/
     void noteQueryRestrictedMetricSucceed(const int64_t configId, const string& configPackage,
                                           const std::optional<int32_t> configUid,
@@ -880,6 +884,9 @@ private:
     // Maps PullAtomId to its stats. The size is capped by the puller atom counts.
     std::map<int, PulledAtomStats> mPulledAtomStats;
 
+    // Tracks counter associated with CounterType to represent errors. Max capacity == CounterType
+    std::unordered_map<CounterType, int32_t> mErrorStats;
+
     // Stores the number of times a pushed atom was logged erroneously. The
     // corresponding counts for pulled atoms are stored in PulledAtomStats.
     // The max size of this map is kMaxPushedAtomErrorStatsSize.
@@ -948,7 +955,7 @@ private:
 
     // Min of {(now - oldestEventTimestamp) when overflow happens}.
     // This number is helpful to understand how FAST the events floods to statsd.
-    int64_t mMinQueueHistoryNs = kInt64Max;
+    int64_t mMinQueueHistoryNs = std::numeric_limits<int64_t>::max();
 
     // Total number of events that are lost due to queue overflow.
     int32_t mOverflowCount = 0;
@@ -1112,6 +1119,8 @@ private:
     FRIEND_TEST(StatsdStatsTest, TestTimestampThreshold);
     FRIEND_TEST(StatsdStatsTest, TestValidConfigAdd);
     FRIEND_TEST(StatsdStatsTest, TestSocketBatchReadStats);
+    FRIEND_TEST(StatsdStatsTest, TestErrorStatsReport);
+    FRIEND_TEST(StatsdStatsTest, TestErrorStatsReportReset);
 };
 
 InvalidConfigReason createInvalidConfigReasonWithMatcher(const InvalidConfigReasonEnum reason,
