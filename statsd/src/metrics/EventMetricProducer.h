@@ -111,6 +111,11 @@ private:
             mAggAtomsAndStates;
 
     const int mSamplingPercentage;
+
+    // Allowlist/denylist of fields to report. Empty means all are reported.
+    // If mOmitFields == true, this is a denylist, otherwise it's an allowlist.
+    const std::vector<Matcher> mFieldMatchers;
+    const bool mOmitFields;
 };
 
 }  // namespace statsd

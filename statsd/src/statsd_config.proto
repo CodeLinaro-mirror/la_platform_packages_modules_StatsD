@@ -213,7 +213,11 @@ message MetricStateLink {
 
 message FieldFilter {
   optional bool include_all = 1 [default = false];
-  optional FieldMatcher fields = 2;
+
+  oneof field_matcher {
+      FieldMatcher fields = 2;
+      FieldMatcher omit_fields = 3;
+  }
 }
 
 message UploadThreshold {
@@ -249,6 +253,8 @@ message EventMetric {
   optional int32 sampling_percentage = 5 [default = 100];
 
   optional FieldMatcher uid_fields = 6;
+
+  optional FieldFilter fields_filter = 9;
 
   reserved 100;
   reserved 101;
