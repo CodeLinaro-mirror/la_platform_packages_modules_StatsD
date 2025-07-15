@@ -253,6 +253,7 @@ cc_library_static {
 cc_binary {
     name: "statsd",
     defaults: ["statsd_defaults"],
+    sdclang: false,
 
     srcs: ["src/main.cpp"],
 
