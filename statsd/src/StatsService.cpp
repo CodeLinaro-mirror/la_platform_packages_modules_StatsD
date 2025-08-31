@@ -163,11 +163,15 @@ StatsService::StatsService(const sp<UidMap>& uidMap, shared_ptr<LogEventQueue> q
                   }
               })),
       mEventQueue(queue),
-      mLogEventFilter(logEventFilter),
       mBootCompleteTrigger({kBootCompleteTag, kUidMapReceivedTag, kAllPullersRegisteredTag},
                            [this]() { onStatsdInitCompleted(kStatsdInitDelaySecs); }),
       mStatsCompanionServiceDeathRecipient(
-              AIBinder_DeathRecipient_new(StatsService::statsCompanionServiceDied)) {
+              AIBinder_DeathRecipient_new(StatsService::statsCompanionServiceDied)),
+      mAtomsInUseChangeDispatcher(std::make_shared<AtomsInUseChangeDispatcher>()),
+      mLogEventFilter(logEventFilter),
+      mSocketLogEventControl(std::make_shared<SocketLogEventControl>()) {
+    mAtomsInUseChangeDispatcher->addListener(mLogEventFilter);
+    mAtomsInUseChangeDispatcher->addListener(mSocketLogEventControl);
     mPullerManager = new StatsPullerManager();
     StatsPuller::SetUidMap(mUidMap);
     mConfigManager = new ConfigManager();
@@ -231,7 +235,7 @@ StatsService::StatsService(const sp<UidMap>& uidMap, shared_ptr<LogEventQueue> q
                 mConfigManager->SendRestrictedMetricsBroadcast(configPackages, key.GetId(),
                                                                delegateUids, restrictedMetrics);
             },
-            logEventFilter);
+            mAtomsInUseChangeDispatcher);
 
     mUidMap->setListener(mProcessor);
     mConfigManager->AddListener(mProcessor);
@@ -952,7 +956,7 @@ status_t StatsService::cmd_clear_puller_cache(int out) {
     }
 }
 
-status_t StatsService::cmd_print_logs(int out, const Vector<String8>& args) {
+status_t StatsService::cmd_print_logs(int /*out*/, const Vector<String8>& args) {
     Status status = checkUid(AID_ROOT);
     if (!status.isOk()) {
         return PERMISSION_DENIED;
@@ -965,6 +969,10 @@ status_t StatsService::cmd_print_logs(int out, const Vector<String8>& args) {
         enabled = atoi(args[1].c_str()) != 0;
     }
     mProcessor->setPrintLogs(enabled);
+    // Turning on print logs turns off pushed event filtering to enforce
+    // complete log event buffer parsing
+    mLogEventFilter->setFilteringEnabled(!enabled);
+    mSocketLogEventControl->setControlEnabled(!enabled);
     return NO_ERROR;
 }
 
@@ -1143,6 +1151,9 @@ void StatsService::onStatsdInitCompleted(int initEventDelaySecs) {
     }
 
     mProcessor->onStatsdInitCompleted(getElapsedRealtimeNs());
+    // to not stress I/O subsystem reasonable to postpone atom ids file creation and avoid
+    // high volume read file requests from many apps which will log their first atom
+    mSocketLogEventControl->setControlEnabled(true);
 }
 
 void StatsService::Startup() {
@@ -1161,6 +1172,9 @@ void StatsService::Startup() {
             pthread_setname_np(mLogsReaderThread->native_handle(), "statsd.reader");
         }
     }
+
+    // Enable the filter now since configs are initialized.
+    mLogEventFilter->setFilteringEnabled(true);
 }
 
 void StatsService::Terminate() {
@@ -1586,7 +1600,8 @@ Status StatsService::flushSubscription(const shared_ptr<IStatsSubscriptionCallba
 void StatsService::initShellSubscriber() {
     std::lock_guard lock(mShellSubscriberMutex);
     if (mShellSubscriber == nullptr) {
-        mShellSubscriber = new ShellSubscriber(mUidMap, mPullerManager, mLogEventFilter);
+        mShellSubscriber =
+                new ShellSubscriber(mUidMap, mPullerManager, mAtomsInUseChangeDispatcher);
     }
 }
 

@@ -34,6 +34,7 @@
 #include "logd/LogEventQueue.h"
 #include "packages/UidMap.h"
 #include "shell/ShellSubscriber.h"
+#include "socket/SocketLogEventControl.h"
 #include "statscompanion_util.h"
 #include "utils/MultiConditionTrigger.h"
 
@@ -465,7 +466,6 @@ private:
      */
     mutable std::mutex mShellSubscriberMutex;
     std::shared_ptr<LogEventQueue> mEventQueue;
-    std::shared_ptr<LogEventFilter> mLogEventFilter;
 
     std::unique_ptr<std::thread> mLogsReaderThread;
 
@@ -483,6 +483,10 @@ private:
     static const inline std::string kAllPullersRegisteredTag = "PULLERS_REGISTERED";
 
     ScopedAIBinder_DeathRecipient mStatsCompanionServiceDeathRecipient;
+
+    std::shared_ptr<AtomsInUseChangeDispatcher> mAtomsInUseChangeDispatcher;
+    std::shared_ptr<LogEventFilter> mLogEventFilter;
+    std::shared_ptr<SocketLogEventControl> mSocketLogEventControl;
 
     friend class StatsServiceConfigTest;
     friend class RestrictedConfigE2ETest;
@@ -517,6 +521,7 @@ private:
     FRIEND_TEST(AnomalyDurationDetectionE2eTest, TestDurationMetric_SUM_long_refractory_period);
 
     FRIEND_TEST(StatsServiceConfigTest, StatsServiceStatsdInitTest);
+    FRIEND_TEST(StatsServiceConfigTest, LogEventFilterOnSetPrintLogs);
 };
 
 }  // namespace statsd
