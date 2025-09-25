@@ -32,6 +32,7 @@ using std::map;
 using std::nullopt;
 using std::optional;
 using std::set;
+using std::shared_ptr;
 using std::string;
 using std::unordered_map;
 using std::unordered_set;
@@ -760,45 +761,54 @@ optional<InvalidConfigReason> determineAllMetricUpdateStatuses(
     return nullopt;
 }
 
-// Called when a metric is preserved during a config update. Finds the metric in oldMetricProducers
-// and calls onConfigUpdated to update all indices.
-optional<sp<MetricProducer>> updateMetric(
-        const StatsdConfig& config, const int configIndex, const int metricIndex,
-        const int64_t metricId, const vector<sp<AtomMatchingTracker>>& allAtomMatchingTrackers,
-        const unordered_map<int64_t, int>& oldAtomMatchingTrackerMap,
-        const unordered_map<int64_t, int>& newAtomMatchingTrackerMap,
-        const sp<EventMatcherWizard>& matcherWizard,
-        const vector<sp<ConditionTracker>>& allConditionTrackers,
-        const unordered_map<int64_t, int>& conditionTrackerMap, const sp<ConditionWizard>& wizard,
+optional<InvalidConfigReason> checkMetricUpdate(
+        const StatsdConfig& config, const int64_t metricId,
         const unordered_map<int64_t, int>& oldMetricProducerMap,
         const vector<sp<MetricProducer>>& oldMetricProducers,
         const unordered_map<int64_t, int>& metricToActivationMap,
-        unordered_map<int, vector<int>>& trackerToMetricMap,
-        unordered_map<int, vector<int>>& conditionToMetricMap,
-        unordered_map<int, vector<int>>& activationAtomTrackerToMetricMap,
-        unordered_map<int, vector<int>>& deactivationAtomTrackerToMetricMap,
-        vector<int>& metricsWithActivation, optional<InvalidConfigReason>& invalidConfigReason) {
+        const unordered_map<int64_t, int>& oldAtomMatchingTrackerMap) {
     const auto& oldMetricProducerIt = oldMetricProducerMap.find(metricId);
     if (oldMetricProducerIt == oldMetricProducerMap.end()) {
         ALOGE("Could not find Metric %lld in the previous config, but expected it "
               "to be there",
               (long long)metricId);
-        invalidConfigReason =
-                InvalidConfigReason(INVALID_CONFIG_REASON_METRIC_NOT_IN_PREV_CONFIG, metricId);
-        return nullopt;
+        return InvalidConfigReason(INVALID_CONFIG_REASON_METRIC_NOT_IN_PREV_CONFIG, metricId);
     }
     const int oldIndex = oldMetricProducerIt->second;
     sp<MetricProducer> producer = oldMetricProducers[oldIndex];
-    invalidConfigReason = producer->onConfigUpdated(
-            config, configIndex, metricIndex, allAtomMatchingTrackers, oldAtomMatchingTrackerMap,
-            newAtomMatchingTrackerMap, matcherWizard, allConditionTrackers, conditionTrackerMap,
-            wizard, metricToActivationMap, trackerToMetricMap, conditionToMetricMap,
-            activationAtomTrackerToMetricMap, deactivationAtomTrackerToMetricMap,
-            metricsWithActivation);
-    if (invalidConfigReason.has_value()) {
-        return nullopt;
-    }
-    return {producer};
+    return checkMetricActivationOnConfigUpdate(config, metricId, metricToActivationMap,
+                                               oldAtomMatchingTrackerMap,
+                                               producer->getEventActivationMap());
+}
+
+// Called when a metric is preserved during a config update. Finds the metric in oldMetricProducers
+// and calls onConfigUpdated to update all indices.
+sp<MetricProducer> updateMetric(const StatsdConfig& config, const int configIndex,
+                                const int metricIndex, const int64_t metricId,
+                                const vector<sp<AtomMatchingTracker>>& allAtomMatchingTrackers,
+                                const unordered_map<int64_t, int>& oldAtomMatchingTrackerMap,
+                                const unordered_map<int64_t, int>& newAtomMatchingTrackerMap,
+                                const sp<EventMatcherWizard>& matcherWizard,
+                                const vector<sp<ConditionTracker>>& allConditionTrackers,
+                                const unordered_map<int64_t, int>& conditionTrackerMap,
+                                const sp<ConditionWizard>& wizard,
+                                const unordered_map<int64_t, int>& oldMetricProducerMap,
+                                const vector<sp<MetricProducer>>& oldMetricProducers,
+                                const unordered_map<int64_t, int>& metricToActivationMap,
+                                unordered_map<int, vector<int>>& trackerToMetricMap,
+                                unordered_map<int, vector<int>>& conditionToMetricMap,
+                                unordered_map<int, vector<int>>& activationAtomTrackerToMetricMap,
+                                unordered_map<int, vector<int>>& deactivationAtomTrackerToMetricMap,
+                                vector<int>& metricsWithActivation,
+                                optional<InvalidConfigReason>& invalidConfigReason) {
+    sp<MetricProducer> producer = oldMetricProducers[oldMetricProducerMap.at(metricId)];
+    producer->onConfigUpdated(config, configIndex, metricIndex, allAtomMatchingTrackers,
+                              oldAtomMatchingTrackerMap, newAtomMatchingTrackerMap, matcherWizard,
+                              allConditionTrackers, conditionTrackerMap, wizard,
+                              metricToActivationMap, trackerToMetricMap, conditionToMetricMap,
+                              activationAtomTrackerToMetricMap, deactivationAtomTrackerToMetricMap,
+                              metricsWithActivation);
+    return producer;
 }
 
 optional<InvalidConfigReason> updateMetrics(
@@ -864,9 +874,21 @@ optional<InvalidConfigReason> updateMetrics(
     for (int i = 0; i < config.count_metric_size(); i++, metricIndex++) {
         const CountMetric& metric = config.count_metric(i);
         newMetricProducerMap[metric.id()] = metricIndex;
-        optional<sp<MetricProducer>> producer;
+        sp<MetricProducer> producer;
+        invalidConfigReason = isNewCountMetricValid(config, metric, allAtomMatchingTrackers,
+                                                    newAtomMatchingTrackerMap, conditionTrackerMap,
+                                                    stateAtomIdMap, metricToActivationMap);
+        if (invalidConfigReason.has_value()) {
+            return invalidConfigReason;
+        }
         switch (metricUpdateStatus[metricIndex]) {
             case UPDATE_PRESERVE: {
+                invalidConfigReason = checkMetricUpdate(config, metric.id(), oldMetricProducerMap,
+                                                        oldMetricProducers, metricToActivationMap,
+                                                        oldAtomMatchingTrackerMap);
+                if (invalidConfigReason.has_value()) {
+                    return invalidConfigReason;
+                }
                 producer = updateMetric(
                         config, i, metricIndex, metric.id(), allAtomMatchingTrackers,
                         oldAtomMatchingTrackerMap, newAtomMatchingTrackerMap, matcherWizard,
@@ -883,12 +905,11 @@ optional<InvalidConfigReason> updateMetrics(
             case UPDATE_NEW: {
                 producer = createCountMetricProducerAndUpdateMetadata(
                         key, config, timeBaseNs, currentTimeNs, metric, metricIndex,
-                        allAtomMatchingTrackers, newAtomMatchingTrackerMap, allConditionTrackers,
-                        conditionTrackerMap, initialConditionCache, wizard, stateAtomIdMap,
-                        allStateGroupMaps, metricToActivationMap, trackerToMetricMap,
-                        conditionToMetricMap, activationAtomTrackerToMetricMap,
+                        newAtomMatchingTrackerMap, conditionTrackerMap, initialConditionCache,
+                        wizard, stateAtomIdMap, allStateGroupMaps, metricToActivationMap,
+                        trackerToMetricMap, conditionToMetricMap, activationAtomTrackerToMetricMap,
                         deactivationAtomTrackerToMetricMap, metricsWithActivation,
-                        invalidConfigReason, configMetadataProvider);
+                        configMetadataProvider);
                 break;
             }
             default: {
@@ -898,17 +919,26 @@ optional<InvalidConfigReason> updateMetrics(
                                            metric.id());
             }
         }
-        if (!producer) {
-            return invalidConfigReason;
-        }
-        newMetricProducers.push_back(producer.value());
+        newMetricProducers.push_back(producer);
     }
     for (int i = 0; i < config.duration_metric_size(); i++, metricIndex++) {
         const DurationMetric& metric = config.duration_metric(i);
         newMetricProducerMap[metric.id()] = metricIndex;
-        optional<sp<MetricProducer>> producer;
+        sp<MetricProducer> producer;
+        invalidConfigReason = isNewDurationMetricValid(
+                config, metric, allAtomMatchingTrackers, newAtomMatchingTrackerMap,
+                conditionTrackerMap, stateAtomIdMap, metricToActivationMap);
+        if (invalidConfigReason.has_value()) {
+            return invalidConfigReason;
+        }
         switch (metricUpdateStatus[metricIndex]) {
             case UPDATE_PRESERVE: {
+                invalidConfigReason = checkMetricUpdate(config, metric.id(), oldMetricProducerMap,
+                                                        oldMetricProducers, metricToActivationMap,
+                                                        oldAtomMatchingTrackerMap);
+                if (invalidConfigReason.has_value()) {
+                    return invalidConfigReason;
+                }
                 producer = updateMetric(
                         config, i, metricIndex, metric.id(), allAtomMatchingTrackers,
                         oldAtomMatchingTrackerMap, newAtomMatchingTrackerMap, matcherWizard,
@@ -925,12 +955,11 @@ optional<InvalidConfigReason> updateMetrics(
             case UPDATE_NEW: {
                 producer = createDurationMetricProducerAndUpdateMetadata(
                         key, config, timeBaseNs, currentTimeNs, metric, metricIndex,
-                        allAtomMatchingTrackers, newAtomMatchingTrackerMap, allConditionTrackers,
-                        conditionTrackerMap, initialConditionCache, wizard, stateAtomIdMap,
-                        allStateGroupMaps, metricToActivationMap, trackerToMetricMap,
-                        conditionToMetricMap, activationAtomTrackerToMetricMap,
+                        newAtomMatchingTrackerMap, conditionTrackerMap, initialConditionCache,
+                        wizard, stateAtomIdMap, allStateGroupMaps, metricToActivationMap,
+                        trackerToMetricMap, conditionToMetricMap, activationAtomTrackerToMetricMap,
                         deactivationAtomTrackerToMetricMap, metricsWithActivation,
-                        invalidConfigReason, configMetadataProvider);
+                        configMetadataProvider);
                 break;
             }
             default: {
@@ -940,17 +969,26 @@ optional<InvalidConfigReason> updateMetrics(
                                            metric.id());
             }
         }
-        if (!producer) {
-            return invalidConfigReason;
-        }
-        newMetricProducers.push_back(producer.value());
+        newMetricProducers.push_back(producer);
     }
     for (int i = 0; i < config.event_metric_size(); i++, metricIndex++) {
         const EventMetric& metric = config.event_metric(i);
         newMetricProducerMap[metric.id()] = metricIndex;
-        optional<sp<MetricProducer>> producer;
+        sp<MetricProducer> producer;
+        invalidConfigReason = isNewEventMetricValid(config, metric, allAtomMatchingTrackers,
+                                                    newAtomMatchingTrackerMap, conditionTrackerMap,
+                                                    stateAtomIdMap, metricToActivationMap);
+        if (invalidConfigReason.has_value()) {
+            return invalidConfigReason;
+        }
         switch (metricUpdateStatus[metricIndex]) {
             case UPDATE_PRESERVE: {
+                invalidConfigReason = checkMetricUpdate(config, metric.id(), oldMetricProducerMap,
+                                                        oldMetricProducers, metricToActivationMap,
+                                                        oldAtomMatchingTrackerMap);
+                if (invalidConfigReason.has_value()) {
+                    return invalidConfigReason;
+                }
                 producer = updateMetric(
                         config, i, metricIndex, metric.id(), allAtomMatchingTrackers,
                         oldAtomMatchingTrackerMap, newAtomMatchingTrackerMap, matcherWizard,
@@ -966,12 +1004,12 @@ optional<InvalidConfigReason> updateMetrics(
                 [[fallthrough]];  // Intentionally fallthrough to create the new metric producer.
             case UPDATE_NEW: {
                 producer = createEventMetricProducerAndUpdateMetadata(
-                        key, config, timeBaseNs, metric, metricIndex, allAtomMatchingTrackers,
-                        newAtomMatchingTrackerMap, allConditionTrackers, conditionTrackerMap,
-                        initialConditionCache, wizard, stateAtomIdMap, allStateGroupMaps,
-                        metricToActivationMap, trackerToMetricMap, conditionToMetricMap,
-                        activationAtomTrackerToMetricMap, deactivationAtomTrackerToMetricMap,
-                        metricsWithActivation, invalidConfigReason, configMetadataProvider);
+                        key, config, timeBaseNs, metric, metricIndex, newAtomMatchingTrackerMap,
+                        conditionTrackerMap, initialConditionCache, wizard, stateAtomIdMap,
+                        allStateGroupMaps, metricToActivationMap, trackerToMetricMap,
+                        conditionToMetricMap, activationAtomTrackerToMetricMap,
+                        deactivationAtomTrackerToMetricMap, metricsWithActivation,
+                        configMetadataProvider);
                 break;
             }
             default: {
@@ -981,18 +1019,27 @@ optional<InvalidConfigReason> updateMetrics(
                                            metric.id());
             }
         }
-        if (!producer) {
-            return invalidConfigReason;
-        }
-        newMetricProducers.push_back(producer.value());
+        newMetricProducers.push_back(producer);
     }
 
     for (int i = 0; i < config.value_metric_size(); i++, metricIndex++) {
         const ValueMetric& metric = config.value_metric(i);
         newMetricProducerMap[metric.id()] = metricIndex;
-        optional<sp<MetricProducer>> producer;
+        sp<MetricProducer> producer;
+        invalidConfigReason = isNewNumericValueMetricValid(
+                config, metric, allAtomMatchingTrackers, newAtomMatchingTrackerMap,
+                conditionTrackerMap, stateAtomIdMap, metricToActivationMap);
+        if (invalidConfigReason.has_value()) {
+            return invalidConfigReason;
+        }
         switch (metricUpdateStatus[metricIndex]) {
             case UPDATE_PRESERVE: {
+                invalidConfigReason = checkMetricUpdate(config, metric.id(), oldMetricProducerMap,
+                                                        oldMetricProducers, metricToActivationMap,
+                                                        oldAtomMatchingTrackerMap);
+                if (invalidConfigReason.has_value()) {
+                    return invalidConfigReason;
+                }
                 producer = updateMetric(
                         config, i, metricIndex, metric.id(), allAtomMatchingTrackers,
                         oldAtomMatchingTrackerMap, newAtomMatchingTrackerMap, matcherWizard,
@@ -1009,12 +1056,12 @@ optional<InvalidConfigReason> updateMetrics(
             case UPDATE_NEW: {
                 producer = createNumericValueMetricProducerAndUpdateMetadata(
                         key, config, timeBaseNs, currentTimeNs, pullerManager, metric, metricIndex,
-                        allAtomMatchingTrackers, newAtomMatchingTrackerMap, allConditionTrackers,
-                        conditionTrackerMap, initialConditionCache, wizard, matcherWizard,
-                        stateAtomIdMap, allStateGroupMaps, metricToActivationMap,
-                        trackerToMetricMap, conditionToMetricMap, activationAtomTrackerToMetricMap,
+                        allAtomMatchingTrackers, newAtomMatchingTrackerMap, conditionTrackerMap,
+                        initialConditionCache, wizard, matcherWizard, stateAtomIdMap,
+                        allStateGroupMaps, metricToActivationMap, trackerToMetricMap,
+                        conditionToMetricMap, activationAtomTrackerToMetricMap,
                         deactivationAtomTrackerToMetricMap, metricsWithActivation,
-                        invalidConfigReason, configMetadataProvider);
+                        configMetadataProvider);
                 break;
             }
             default: {
@@ -1024,18 +1071,27 @@ optional<InvalidConfigReason> updateMetrics(
                                            metric.id());
             }
         }
-        if (!producer) {
-            return invalidConfigReason;
-        }
-        newMetricProducers.push_back(producer.value());
+        newMetricProducers.push_back(producer);
     }
 
     for (int i = 0; i < config.gauge_metric_size(); i++, metricIndex++) {
         const GaugeMetric& metric = config.gauge_metric(i);
         newMetricProducerMap[metric.id()] = metricIndex;
-        optional<sp<MetricProducer>> producer;
+        sp<MetricProducer> producer;
+        invalidConfigReason = isNewGaugeMetricValid(
+                config, metric, pullerManager, allAtomMatchingTrackers, newAtomMatchingTrackerMap,
+                conditionTrackerMap, stateAtomIdMap, metricToActivationMap);
+        if (invalidConfigReason.has_value()) {
+            return invalidConfigReason;
+        }
         switch (metricUpdateStatus[metricIndex]) {
             case UPDATE_PRESERVE: {
+                invalidConfigReason = checkMetricUpdate(config, metric.id(), oldMetricProducerMap,
+                                                        oldMetricProducers, metricToActivationMap,
+                                                        oldAtomMatchingTrackerMap);
+                if (invalidConfigReason.has_value()) {
+                    return invalidConfigReason;
+                }
                 producer = updateMetric(
                         config, i, metricIndex, metric.id(), allAtomMatchingTrackers,
                         oldAtomMatchingTrackerMap, newAtomMatchingTrackerMap, matcherWizard,
@@ -1052,12 +1108,12 @@ optional<InvalidConfigReason> updateMetrics(
             case UPDATE_NEW: {
                 producer = createGaugeMetricProducerAndUpdateMetadata(
                         key, config, timeBaseNs, currentTimeNs, pullerManager, metric, metricIndex,
-                        allAtomMatchingTrackers, newAtomMatchingTrackerMap, allConditionTrackers,
-                        conditionTrackerMap, initialConditionCache, wizard, matcherWizard,
-                        stateAtomIdMap, allStateGroupMaps, metricToActivationMap,
-                        trackerToMetricMap, conditionToMetricMap, activationAtomTrackerToMetricMap,
+                        allAtomMatchingTrackers, newAtomMatchingTrackerMap, conditionTrackerMap,
+                        initialConditionCache, wizard, matcherWizard, stateAtomIdMap,
+                        allStateGroupMaps, metricToActivationMap, trackerToMetricMap,
+                        conditionToMetricMap, activationAtomTrackerToMetricMap,
                         deactivationAtomTrackerToMetricMap, metricsWithActivation,
-                        invalidConfigReason, configMetadataProvider);
+                        configMetadataProvider);
                 break;
             }
             default: {
@@ -1067,18 +1123,27 @@ optional<InvalidConfigReason> updateMetrics(
                                            metric.id());
             }
         }
-        if (!producer) {
-            return invalidConfigReason;
-        }
-        newMetricProducers.push_back(producer.value());
+        newMetricProducers.push_back(producer);
     }
 
     for (int i = 0; i < config.kll_metric_size(); i++, metricIndex++) {
         const KllMetric& metric = config.kll_metric(i);
         newMetricProducerMap[metric.id()] = metricIndex;
-        optional<sp<MetricProducer>> producer;
+        sp<MetricProducer> producer;
+        invalidConfigReason = isNewKllMetricValid(config, metric, allAtomMatchingTrackers,
+                                                  newAtomMatchingTrackerMap, conditionTrackerMap,
+                                                  stateAtomIdMap, metricToActivationMap);
+        if (invalidConfigReason.has_value()) {
+            return invalidConfigReason;
+        }
         switch (metricUpdateStatus[metricIndex]) {
             case UPDATE_PRESERVE: {
+                invalidConfigReason = checkMetricUpdate(config, metric.id(), oldMetricProducerMap,
+                                                        oldMetricProducers, metricToActivationMap,
+                                                        oldAtomMatchingTrackerMap);
+                if (invalidConfigReason.has_value()) {
+                    return invalidConfigReason;
+                }
                 producer = updateMetric(
                         config, i, metricIndex, metric.id(), allAtomMatchingTrackers,
                         oldAtomMatchingTrackerMap, newAtomMatchingTrackerMap, matcherWizard,
@@ -1096,12 +1161,12 @@ optional<InvalidConfigReason> updateMetrics(
             case UPDATE_NEW: {
                 producer = createKllMetricProducerAndUpdateMetadata(
                         key, config, timeBaseNs, currentTimeNs, pullerManager, metric, metricIndex,
-                        allAtomMatchingTrackers, newAtomMatchingTrackerMap, allConditionTrackers,
-                        conditionTrackerMap, initialConditionCache, wizard, matcherWizard,
-                        stateAtomIdMap, allStateGroupMaps, metricToActivationMap,
-                        trackerToMetricMap, conditionToMetricMap, activationAtomTrackerToMetricMap,
+                        allAtomMatchingTrackers, newAtomMatchingTrackerMap, conditionTrackerMap,
+                        initialConditionCache, wizard, matcherWizard, stateAtomIdMap,
+                        allStateGroupMaps, metricToActivationMap, trackerToMetricMap,
+                        conditionToMetricMap, activationAtomTrackerToMetricMap,
                         deactivationAtomTrackerToMetricMap, metricsWithActivation,
-                        invalidConfigReason, configMetadataProvider);
+                        configMetadataProvider);
                 break;
             }
             default: {
@@ -1111,10 +1176,7 @@ optional<InvalidConfigReason> updateMetrics(
                                            metric.id());
             }
         }
-        if (!producer) {
-            return invalidConfigReason;
-        }
-        newMetricProducers.push_back(producer.value());
+        newMetricProducers.push_back(producer);
     }
 
     for (int i = 0; i < config.no_report_metric_size(); ++i) {
