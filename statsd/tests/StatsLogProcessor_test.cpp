@@ -32,18 +32,19 @@
 #include "tests/statsd_test_util.h"
 #include "utils/DbUtils.h"
 
-using namespace android;
-using namespace testing;
-using ::ndk::SharedRefBase;
-using std::shared_ptr;
-
 namespace android {
 namespace os {
 namespace statsd {
 
+using namespace android;
+using namespace testing;
+
 using android::base::StringPrintf;
 using android::util::ProtoOutputStream;
-
+using ::ndk::SharedRefBase;
+using std::shared_ptr;
+using std::unique_ptr;
+using std::vector;
 using ::testing::Expectation;
 
 #ifdef __ANDROID__
@@ -1677,7 +1678,7 @@ TEST(StatsLogProcessorTest, TestActivationsPersistAcrossSystemServerRestart) {
     const shared_ptr<StatsService> service = SharedRefBase::make<StatsService>(
             uidMap, /* queue */ nullptr, std::make_shared<LogEventFilter>());
     string serialized = config1.SerializeAsString();
-    service->addConfigurationChecked(uid, configId, {serialized.begin(), serialized.end()});
+    service->addConfiguration(configId, {serialized.begin(), serialized.end()}, uid);
 
     // Make sure the config is stored on disk. Otherwise, we will not reset on system server death.
     StatsdConfig tmpConfig;
