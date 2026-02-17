@@ -41,6 +41,8 @@ private:
 
     void updateCacheIfNeededLocked(int64_t nowNs);
 
+    bool isAtomListAccessAllowed() const;
+
     bool isSyncNeededLocked(int64_t& newVersion);
 
     bool syncAtomsList();

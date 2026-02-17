@@ -81,6 +81,13 @@ void AtomsInUseProvider<Clock>::updateCacheIfNeededLocked(int64_t nowNs) {
     // whatever will go wrong below - keep delay before retry
     mCacheCooldownTimer.start(nowNs);
 
+    // check access first & reset cache if it cannot be updated
+    if (!isAtomListAccessAllowed()) {
+        mListVersion = 0;
+        mAtomsInUseCached.clear();
+        return;
+    }
+
     int64_t newVersion = 0;
     if (!isSyncNeededLocked(newVersion)) {
         VLOG("updateCacheIfNeededLocked: no sync needed");
@@ -103,6 +110,21 @@ void AtomsInUseProvider<Clock>::updateCacheIfNeededLocked(int64_t nowNs) {
         // if something went wrong - by default all atoms are in use
         mAtomsInUseCached.clear();
     }
+}
+
+template <typename Clock>
+bool AtomsInUseProvider<Clock>::isAtomListAccessAllowed() const {
+    static const std::string dirName = android::base::Dirname(mFileName);
+    if (access(dirName.c_str(), X_OK) != 0) {
+        // no access to the file -- return early.
+        // access to the file control by selinux policies per application or per domain
+        // the access rules can be changed in runtime and do not require application restart
+        // It is not sufficient to perform this check once,
+        // however that is a good option to consider.
+        VLOG("isAtomListAccessAllowed: not allowed");
+        return false;
+    }
+    return true;
 }
 
 template <typename Clock>
