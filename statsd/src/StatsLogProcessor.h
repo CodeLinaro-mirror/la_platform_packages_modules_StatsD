@@ -31,7 +31,6 @@
 #include "socket/AtomsInUseChangeListener.h"
 #include "src/statsd_config.pb.h"
 #include "src/statsd_metadata.pb.h"
-#include "state/StateManager.h"
 
 namespace android {
 namespace os {
@@ -48,8 +47,7 @@ public:
                     sendActivationBroadcast,
             const std::function<void(const ConfigKey&, const std::string&,
                                      const std::vector<int64_t>&)>& sendRestrictedMetricsBroadcast,
-            const std::shared_ptr<AtomsInUseChangeListener>& atomsInUseChangeListener,
-            const sp<StateManager>& globalStateManager);
+            const std::shared_ptr<AtomsInUseChangeListener>& atomsInUseChangeListener);
 
     virtual ~StatsLogProcessor();
 
@@ -227,8 +225,6 @@ private:
     sp<AlarmMonitor> mPeriodicAlarmMonitor;
 
     const std::shared_ptr<AtomsInUseChangeListener> mAtomsInUseChangeListener;
-
-    const sp<StateManager> mGlobalStateManager;
 
     void OnLogEvent(LogEvent* event, int64_t elapsedRealtimeNs);
 
@@ -526,8 +522,6 @@ private:
     FRIEND_TEST(StringReplaceE2eTest, TestMultipleMatchersForAtom);
 
     FRIEND_TEST(DataCorruptionTest, TestStateLostFromQueueOverflowPropagation);
-
-    FRIEND_TEST(ScopedStateE2eTest, TestScopedState);
 };
 
 }  // namespace statsd

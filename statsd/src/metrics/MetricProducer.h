@@ -35,8 +35,7 @@
 #include "packages/PackageInfoListener.h"
 #include "src/statsd_metadata.pb.h"  // MetricMetadata
 #include "state/StateListener.h"
-#include "state/StateTracker.h"
-#include "stats_util.h"
+#include "state/StateManager.h"
 #include "utils/DbUtils.h"
 #include "utils/ShardOffsetProvider.h"
 #include "utils/api_tracing.h"
@@ -142,12 +141,9 @@ public:
                    const std::vector<int>& slicedStateAtoms,
                    const std::unordered_map<int, std::unordered_map<int, int64_t>>& stateGroupMap,
                    const std::optional<bool> splitBucketForAppUpgrade,
-                   const wp<ConfigMetadataProvider> configMetadataProvider,
-                   const StateTrackerMap& stateTrackerMap);
+                   const wp<ConfigMetadataProvider> configMetadataProvider);
 
-    virtual ~MetricProducer();
-
-    void onFirstRef() override;
+    virtual ~MetricProducer(){};
 
     ConditionState initialCondition(
             const int conditionIndex,
@@ -182,7 +178,7 @@ public:
                               metricToActivationMap, allConditionsMap, trackerToMetricMap,
                               conditionToMetricMap, activationAtomTrackerToMetricMap,
                               deactivationAtomTrackerToMetricMap, metricsWithActivation);
-    }
+    };
 
     /**
      * Force a partial bucket split on app upgrade
@@ -195,12 +191,12 @@ public:
             return;
         }
         notifyAppUpgradeInternalLocked(eventTimeNs);
-    }
+    };
 
     void notifyAppRemoved(int64_t eventTimeNs) {
         // Force buckets to split on removal also.
         notifyAppUpgrade(eventTimeNs);
-    }
+    };
 
     /**
      * Force a partial bucket split on boot complete.
@@ -509,7 +505,7 @@ protected:
 
     // Query StateManager for original state value using the queryKey.
     // Returns FieldValue with kStateUnknown if StateTracker doesn't exist or queryKey is not found.
-    FieldValue queryStateValue(int32_t atomId, const HashableDimensionKey& queryKey) const;
+    FieldValue queryStateValue(int32_t atomId, const HashableDimensionKey& queryKey);
 
     // If a state map exists for the given atom, replace the original state
     // value with the group id mapped to the value.
@@ -644,10 +640,6 @@ protected:
     void resetDataCorruptionFlagsLocked();
 
     size_t mTotalDataSize = 0;
-
-    const StateTrackerMap mStateTrackerMap;
-
-    void prepareStatesLocked();
 
     friend class SocketLossInfoTest;
     FRIEND_TEST(CountMetricE2eTest, TestSlicedState);

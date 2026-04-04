@@ -103,7 +103,6 @@ public:
         const StateLinks& stateLinks;
         const std::vector<int>& slicedStateAtoms;
         const std::unordered_map<int, std::unordered_map<int, int64_t>>& stateGroupMap;
-        const StateTrackerMap& stateTrackerMap;
     };
 
     struct ActivationOptions {

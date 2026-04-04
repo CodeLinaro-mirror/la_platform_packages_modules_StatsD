@@ -4,7 +4,6 @@
 #include <gtest/gtest_prod.h>
 
 #include "EventMetricProducer.h"
-#include "stats_util.h"
 #include "utils/RestrictedPolicyManager.h"
 
 namespace android {
@@ -18,7 +17,6 @@ public:
             const std::vector<ConditionState>& initialConditionCache,
             const sp<ConditionWizard>& wizard, const uint64_t protoHash, int64_t startTimeNs,
             const wp<ConfigMetadataProvider> configMetadataProvider,
-            const StateTrackerMap& stateTrackerMap,
             const std::unordered_map<int, std::shared_ptr<Activation>>& eventActivationMap = {},
             const std::unordered_map<int, std::vector<std::shared_ptr<Activation>>>&
                     eventDeactivationMap = {},

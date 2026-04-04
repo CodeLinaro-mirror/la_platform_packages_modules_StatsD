@@ -18,7 +18,6 @@
 #include <vector>
 
 #include "src/StatsLogProcessor.h"
-#include "src/state/StateManager.h"
 #include "src/state/StateTracker.h"
 #include "src/stats_log_util.h"
 #include "tests/statsd_test_util.h"
@@ -336,8 +335,7 @@ TEST(DurationMetricE2eTest, TestWithActivation) {
                                               activeConfigs.end());
                 return true;
             },
-            [](const ConfigKey&, const string&, const vector<int64_t>&) {}, mockLogEventFilter,
-            sp<StateManager>::make());
+            [](const ConfigKey&, const string&, const vector<int64_t>&) {}, mockLogEventFilter);
 
     EXPECT_CALL(*mockLogEventFilter, setAtomIds(CreateAtomIdSetFromConfig(config), &processor))
             .Times(1);
@@ -559,8 +557,8 @@ TEST(DurationMetricE2eTest, TestWithSlicedCondition) {
 
     auto holdingWakelockPredicate = CreateHoldingWakelockPredicate();
     // The predicate is dimensioning by first attribution node by uid.
-    FieldMatcher dimensions =
-            CreateAttributionUidDimensions(util::WAKELOCK_STATE_CHANGED, {Position::FIRST});
+    FieldMatcher dimensions = CreateAttributionUidDimensions(util::WAKELOCK_STATE_CHANGED,
+                                                             {Position::FIRST});
     *holdingWakelockPredicate.mutable_simple_predicate()->mutable_dimensions() = dimensions;
     *config.add_predicate() = holdingWakelockPredicate;
 
@@ -575,8 +573,8 @@ TEST(DurationMetricE2eTest, TestWithSlicedCondition) {
     durationMetric->set_condition(isInBackgroundPredicate.id());
     durationMetric->set_aggregation_type(DurationMetric::SUM);
     // The metric is dimensioning by first attribution node and only by uid.
-    *durationMetric->mutable_dimensions_in_what() =
-            CreateAttributionUidDimensions(util::WAKELOCK_STATE_CHANGED, {Position::FIRST});
+    *durationMetric->mutable_dimensions_in_what() = CreateAttributionUidDimensions(
+            util::WAKELOCK_STATE_CHANGED, {Position::FIRST});
     durationMetric->set_bucket(FIVE_MINUTES);
 
     // Links between wakelock state atom and condition of app is in background.
@@ -641,8 +639,8 @@ TEST(DurationMetricE2eTest, TestWithSlicedCondition) {
 
     DurationMetricData data = durationMetrics.data(0);
     // Validate dimension value.
-    ValidateAttributionUidDimension(data.dimensions_in_what(), util::WAKELOCK_STATE_CHANGED,
-                                    appUid);
+    ValidateAttributionUidDimension(data.dimensions_in_what(),
+                                    util::WAKELOCK_STATE_CHANGED, appUid);
     // Validate bucket info.
     ASSERT_EQ(1, data.bucket_info_size());
 
@@ -663,8 +661,8 @@ TEST(DurationMetricE2eTest, TestWithActivationAndSlicedCondition) {
 
     auto holdingWakelockPredicate = CreateHoldingWakelockPredicate();
     // The predicate is dimensioning by first attribution node by uid.
-    FieldMatcher dimensions =
-            CreateAttributionUidDimensions(util::WAKELOCK_STATE_CHANGED, {Position::FIRST});
+    FieldMatcher dimensions = CreateAttributionUidDimensions(util::WAKELOCK_STATE_CHANGED,
+                                                             {Position::FIRST});
     *holdingWakelockPredicate.mutable_simple_predicate()->mutable_dimensions() = dimensions;
     *config.add_predicate() = holdingWakelockPredicate;
 
@@ -679,8 +677,8 @@ TEST(DurationMetricE2eTest, TestWithActivationAndSlicedCondition) {
     durationMetric->set_condition(isInBackgroundPredicate.id());
     durationMetric->set_aggregation_type(DurationMetric::SUM);
     // The metric is dimensioning by first attribution node and only by uid.
-    *durationMetric->mutable_dimensions_in_what() =
-            CreateAttributionUidDimensions(util::WAKELOCK_STATE_CHANGED, {Position::FIRST});
+    *durationMetric->mutable_dimensions_in_what() = CreateAttributionUidDimensions(
+            util::WAKELOCK_STATE_CHANGED, {Position::FIRST});
     durationMetric->set_bucket(FIVE_MINUTES);
 
     // Links between wakelock state atom and condition of app is in background.
@@ -801,8 +799,8 @@ TEST(DurationMetricE2eTest, TestWithActivationAndSlicedCondition) {
 
     DurationMetricData data = durationMetrics.data(0);
     // Validate dimension value.
-    ValidateAttributionUidDimension(data.dimensions_in_what(), util::WAKELOCK_STATE_CHANGED,
-                                    appUid);
+    ValidateAttributionUidDimension(data.dimensions_in_what(),
+                                    util::WAKELOCK_STATE_CHANGED, appUid);
     // Validate bucket info.
     ASSERT_EQ(2, data.bucket_info_size());
 
@@ -845,10 +843,7 @@ TEST(DurationMetricE2eTest, TestWithSlicedState) {
     uint64_t bucketStartTimeNs = 10000000000;  // 0:10
     uint64_t bucketSizeNs =
             TimeUnitToBucketSizeInMillis(config.duration_metric(0).bucket()) * 1000000LL;
-    sp<StateManager> globalStateManager = sp<StateManager>::make();
-
-    auto processor = CreateStatsLogProcessor(bucketStartTimeNs, bucketStartTimeNs, config, cfgKey,
-                                             {.globalStateManager = globalStateManager});
+    auto processor = CreateStatsLogProcessor(bucketStartTimeNs, bucketStartTimeNs, config, cfgKey);
 
     ASSERT_EQ(processor->mMetricsManagers.size(), 1u);
     sp<MetricsManager> metricsManager = processor->mMetricsManagers.begin()->second;
@@ -862,8 +857,8 @@ TEST(DurationMetricE2eTest, TestWithSlicedState) {
     ASSERT_EQ(metricProducer->mStateGroupMap.size(), 0);
 
     // Check that StateTrackers were initialized correctly.
-    EXPECT_EQ(1, globalStateManager->getStateTrackersCount());
-    EXPECT_EQ(1, globalStateManager->getListenersCount(SCREEN_STATE_ATOM_ID));
+    EXPECT_EQ(1, StateManager::getInstance().getStateTrackersCount());
+    EXPECT_EQ(1, StateManager::getInstance().getListenersCount(SCREEN_STATE_ATOM_ID));
 
     /*
                bucket #1                      bucket #2
@@ -960,6 +955,7 @@ TEST(DurationMetricE2eTest, TestWithSlicedState) {
     EXPECT_EQ(40 * NS_PER_SEC, data.bucket_info(0).duration_nanos());
     EXPECT_EQ(10 * NS_PER_SEC, data.bucket_info(0).start_bucket_elapsed_nanos());
     EXPECT_EQ(310 * NS_PER_SEC, data.bucket_info(0).end_bucket_elapsed_nanos());
+    StateManager::getInstance().clear();
 }
 
 TEST(DurationMetricE2eTest, TestWithConditionAndSlicedState) {
@@ -996,10 +992,7 @@ TEST(DurationMetricE2eTest, TestWithConditionAndSlicedState) {
     uint64_t bucketStartTimeNs = 10000000000;  // 0:10
     uint64_t bucketSizeNs =
             TimeUnitToBucketSizeInMillis(config.duration_metric(0).bucket()) * 1000000LL;
-    sp<StateManager> globalStateManager = sp<StateManager>::make();
-
-    auto processor = CreateStatsLogProcessor(bucketStartTimeNs, bucketStartTimeNs, config, cfgKey,
-                                             {.globalStateManager = globalStateManager});
+    auto processor = CreateStatsLogProcessor(bucketStartTimeNs, bucketStartTimeNs, config, cfgKey);
 
     ASSERT_EQ(processor->mMetricsManagers.size(), 1u);
     sp<MetricsManager> metricsManager = processor->mMetricsManagers.begin()->second;
@@ -1013,8 +1006,8 @@ TEST(DurationMetricE2eTest, TestWithConditionAndSlicedState) {
     ASSERT_EQ(metricProducer->mStateGroupMap.size(), 0);
 
     // Check that StateTrackers were initialized correctly.
-    EXPECT_EQ(1, globalStateManager->getStateTrackersCount());
-    EXPECT_EQ(1, globalStateManager->getListenersCount(SCREEN_STATE_ATOM_ID));
+    EXPECT_EQ(1, StateManager::getInstance().getStateTrackersCount());
+    EXPECT_EQ(1, StateManager::getInstance().getListenersCount(SCREEN_STATE_ATOM_ID));
 
     /*
                bucket #1                      bucket #2
@@ -1124,6 +1117,7 @@ TEST(DurationMetricE2eTest, TestWithConditionAndSlicedState) {
     EXPECT_EQ(30 * NS_PER_SEC, data.bucket_info(0).duration_nanos());
     EXPECT_EQ(10 * NS_PER_SEC, data.bucket_info(0).start_bucket_elapsed_nanos());
     EXPECT_EQ(310 * NS_PER_SEC, data.bucket_info(0).end_bucket_elapsed_nanos());
+    StateManager::getInstance().clear();
 }
 
 TEST(DurationMetricE2eTest, TestWithSlicedStateMapped) {
@@ -1156,10 +1150,7 @@ TEST(DurationMetricE2eTest, TestWithSlicedStateMapped) {
     uint64_t bucketStartTimeNs = 10000000000;  // 0:10
     uint64_t bucketSizeNs =
             TimeUnitToBucketSizeInMillis(config.duration_metric(0).bucket()) * 1000000LL;
-    sp<StateManager> globalStateManager = sp<StateManager>::make();
-
-    auto processor = CreateStatsLogProcessor(bucketStartTimeNs, bucketStartTimeNs, config, cfgKey,
-                                             {.globalStateManager = globalStateManager});
+    auto processor = CreateStatsLogProcessor(bucketStartTimeNs, bucketStartTimeNs, config, cfgKey);
 
     ASSERT_EQ(processor->mMetricsManagers.size(), 1u);
     sp<MetricsManager> metricsManager = processor->mMetricsManagers.begin()->second;
@@ -1173,8 +1164,8 @@ TEST(DurationMetricE2eTest, TestWithSlicedStateMapped) {
     ASSERT_EQ(metricProducer->mStateGroupMap.size(), 1);
 
     // Check that StateTrackers were initialized correctly.
-    EXPECT_EQ(1, globalStateManager->getStateTrackersCount());
-    EXPECT_EQ(1, globalStateManager->getListenersCount(SCREEN_STATE_ATOM_ID));
+    EXPECT_EQ(1, StateManager::getInstance().getStateTrackersCount());
+    EXPECT_EQ(1, StateManager::getInstance().getListenersCount(SCREEN_STATE_ATOM_ID));
 
     /*
                bucket #1                      bucket #2
@@ -1274,6 +1265,7 @@ TEST(DurationMetricE2eTest, TestWithSlicedStateMapped) {
     EXPECT_EQ(80 * NS_PER_SEC, data.bucket_info(1).duration_nanos());
     EXPECT_EQ(310 * NS_PER_SEC, data.bucket_info(1).start_bucket_elapsed_nanos());
     EXPECT_EQ(500 * NS_PER_SEC, data.bucket_info(1).end_bucket_elapsed_nanos());
+    StateManager::getInstance().clear();
 }
 
 TEST(DurationMetricE2eTest, TestSlicedStatePrimaryFieldsNotSubsetDimInWhat) {
@@ -1329,6 +1321,7 @@ TEST(DurationMetricE2eTest, TestSlicedStatePrimaryFieldsNotSubsetDimInWhat) {
     } else {
         ASSERT_EQ(processor->mMetricsManagers.size(), 0);
     }
+    StateManager::getInstance().clear();
 }
 
 TEST(DurationMetricE2eTest, TestWithSlicedStatePrimaryFieldsSubset) {
@@ -1373,10 +1366,7 @@ TEST(DurationMetricE2eTest, TestWithSlicedStatePrimaryFieldsSubset) {
     uint64_t bucketStartTimeNs = 10000000000;  // 0:10
     uint64_t bucketSizeNs =
             TimeUnitToBucketSizeInMillis(config.duration_metric(0).bucket()) * 1000000LL;
-    sp<StateManager> globalStateManager = sp<StateManager>::make();
-
-    auto processor = CreateStatsLogProcessor(bucketStartTimeNs, bucketStartTimeNs, config, cfgKey,
-                                             {.globalStateManager = globalStateManager});
+    auto processor = CreateStatsLogProcessor(bucketStartTimeNs, bucketStartTimeNs, config, cfgKey);
 
     ASSERT_EQ(processor->mMetricsManagers.size(), 1u);
     sp<MetricsManager> metricsManager = processor->mMetricsManagers.begin()->second;
@@ -1390,8 +1380,8 @@ TEST(DurationMetricE2eTest, TestWithSlicedStatePrimaryFieldsSubset) {
     ASSERT_EQ(metricProducer->mStateGroupMap.size(), 0);
 
     // Check that StateTrackers were initialized correctly.
-    EXPECT_EQ(1, globalStateManager->getStateTrackersCount());
-    EXPECT_EQ(1, globalStateManager->getListenersCount(UID_PROCESS_STATE_ATOM_ID));
+    EXPECT_EQ(1, StateManager::getInstance().getStateTrackersCount());
+    EXPECT_EQ(1, StateManager::getInstance().getListenersCount(UID_PROCESS_STATE_ATOM_ID));
 
     // Initialize log events.
     int appUid1 = 1001;
@@ -1579,6 +1569,7 @@ TEST(DurationMetricE2eTest, TestWithSlicedStatePrimaryFieldsSubset) {
     EXPECT_EQ(70 * NS_PER_SEC, data.bucket_info(0).duration_nanos());
     EXPECT_EQ(10 * NS_PER_SEC, data.bucket_info(0).start_bucket_elapsed_nanos());
     EXPECT_EQ(310 * NS_PER_SEC, data.bucket_info(0).end_bucket_elapsed_nanos());
+    StateManager::getInstance().clear();
 }
 
 TEST(DurationMetricE2eTest, TestUploadThreshold) {

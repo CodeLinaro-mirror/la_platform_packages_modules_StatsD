@@ -25,14 +25,12 @@
 #include "src/FieldValue.h"
 #include "src/matchers/SimpleAtomMatchingTracker.h"
 #include "src/metrics/MetricProducer.h"
-#include "src/state/StateManager.h"
 #include "src/stats_log_util.h"
 #include "tests/statsd_test_util.h"
 
 using namespace testing;
 using android::sp;
 using std::make_shared;
-using std::map;
 using std::nullopt;
 using std::optional;
 using std::set;
@@ -118,11 +116,6 @@ StatsLogReport onDumpReport(sp<NumericValueMetricProducer>& producer, int64_t du
 
 class NumericValueMetricProducerTestHelper {
 public:
-    static StateTrackerMap createStateTrackerMap(const sp<StateManager>& stateManager,
-                                                 int32_t atomId) {
-        return {{atomId, stateManager->addStateTracker(atomId)}};
-    }
-
     static sp<NumericValueMetricProducer> createValueProducerNoConditions(
             sp<MockStatsPullerManager>& pullerManager, ValueMetric& metric,
             const int pullAtomId = tagId) {
@@ -137,25 +130,23 @@ public:
     }
 
     static sp<NumericValueMetricProducer> createValueProducerWithState(
-            sp<MockStatsPullerManager>& pullerManager, const StateTrackerMap& stateTrackerMap,
-            ValueMetric& metric, vector<int32_t> slicedStateAtoms,
+            sp<MockStatsPullerManager>& pullerManager, ValueMetric& metric,
+            vector<int32_t> slicedStateAtoms,
             unordered_map<int, unordered_map<int, int64_t>> stateGroupMap,
             const int pullAtomId = tagId) {
         return createValueProducer(pullerManager, metric, pullAtomId,
                                    /*conditionAfterFirstBucketPrepared=*/nullopt, slicedStateAtoms,
-                                   stateGroupMap, bucketStartTimeNs, bucketStartTimeNs,
-                                   /* eventMatcherWizard=*/nullptr, stateTrackerMap);
+                                   stateGroupMap);
     }
 
     static sp<NumericValueMetricProducer> createValueProducerWithConditionAndState(
-            sp<MockStatsPullerManager>& pullerManager, const StateTrackerMap& stateTrackerMap,
-            ValueMetric& metric, vector<int32_t> slicedStateAtoms,
+            sp<MockStatsPullerManager>& pullerManager, ValueMetric& metric,
+            vector<int32_t> slicedStateAtoms,
             unordered_map<int, unordered_map<int, int64_t>> stateGroupMap,
             ConditionState conditionAfterFirstBucketPrepared, const int pullAtomId = tagId) {
         return createValueProducer(pullerManager, metric, pullAtomId,
                                    conditionAfterFirstBucketPrepared, slicedStateAtoms,
-                                   stateGroupMap, bucketStartTimeNs, bucketStartTimeNs,
-                                   /* eventMatcherWizard=*/nullptr, stateTrackerMap);
+                                   stateGroupMap);
     }
 
     static sp<NumericValueMetricProducer> createValueProducerWithSampling(
@@ -198,13 +189,11 @@ public:
             unordered_map<int, unordered_map<int, int64_t>> stateGroupMap = {},
             const int64_t timeBaseNs = bucketStartTimeNs,
             const int64_t startTimeNs = bucketStartTimeNs,
-            sp<EventMatcherWizard> eventMatcherWizard = nullptr,
-            const StateTrackerMap& stateTrackerMap = {}) {
+            sp<EventMatcherWizard> eventMatcherWizard = nullptr) {
         sp<NumericValueMetricProducer> valueProducer = createNumericValueMetricProducer(
                 pullerManager, metric, tagId, pullAtomId != -1, kConfigKey, protoHash, timeBaseNs,
-                startTimeNs, logEventMatcherIndex, stateTrackerMap,
-                conditionAfterFirstBucketPrepared, slicedStateAtoms, stateGroupMap,
-                eventMatcherWizard);
+                startTimeNs, logEventMatcherIndex, conditionAfterFirstBucketPrepared,
+                slicedStateAtoms, stateGroupMap, eventMatcherWizard);
 
         valueProducer->prepareFirstBucket();
         if (conditionAfterFirstBucketPrepared) {
@@ -3999,18 +3988,16 @@ TEST(NumericValueMetricProducerTest, TestSlicedState) {
                 return true;
             }));
 
-    sp<StateManager> globalStateManager = sp<StateManager>::make();
-    StateTrackerMap stateTrackerMap = NumericValueMetricProducerTestHelper::createStateTrackerMap(
-            globalStateManager, util::SCREEN_STATE_CHANGED);
+    StateManager::getInstance().clear();
     sp<NumericValueMetricProducer> valueProducer =
             NumericValueMetricProducerTestHelper::createValueProducerWithState(
-                    pullerManager, stateTrackerMap, metric, {util::SCREEN_STATE_CHANGED}, {});
+                    pullerManager, metric, {util::SCREEN_STATE_CHANGED}, {});
     EXPECT_EQ(1, valueProducer->mSlicedStateAtoms.size());
 
     // Set up StateManager and check that StateTrackers are initialized.
-    globalStateManager->addStateTracker(SCREEN_STATE_ATOM_ID)->registerListener(valueProducer);
-    EXPECT_EQ(1, globalStateManager->getStateTrackersCount());
-    EXPECT_EQ(1, globalStateManager->getListenersCount(SCREEN_STATE_ATOM_ID));
+    StateManager::getInstance().registerListener(SCREEN_STATE_ATOM_ID, valueProducer);
+    EXPECT_EQ(1, StateManager::getInstance().getStateTrackersCount());
+    EXPECT_EQ(1, StateManager::getInstance().getListenersCount(SCREEN_STATE_ATOM_ID));
 
     // Bucket status after metric initialized.
     ASSERT_EQ(1UL, valueProducer->mCurrentSlicedBucket.size());
@@ -4035,7 +4022,7 @@ TEST(NumericValueMetricProducerTest, TestSlicedState) {
     // Bucket status after screen state change kStateUnknown->ON.
     auto screenEvent = CreateScreenStateChangedEvent(
             bucketStartTimeNs + 5 * NS_PER_SEC, android::view::DisplayStateEnum::DISPLAY_STATE_ON);
-    globalStateManager->onLogEvent(*screenEvent);
+    StateManager::getInstance().onLogEvent(*screenEvent);
     ASSERT_EQ(2UL, valueProducer->mCurrentSlicedBucket.size());
     ASSERT_EQ(1UL, valueProducer->mDimInfos.size());
     // Base for dimension key {}
@@ -4068,7 +4055,7 @@ TEST(NumericValueMetricProducerTest, TestSlicedState) {
     // Bucket status after screen state change ON->OFF.
     screenEvent = CreateScreenStateChangedEvent(bucketStartTimeNs + 10 * NS_PER_SEC,
                                                 android::view::DisplayStateEnum::DISPLAY_STATE_OFF);
-    globalStateManager->onLogEvent(*screenEvent);
+    StateManager::getInstance().onLogEvent(*screenEvent);
     ASSERT_EQ(3UL, valueProducer->mCurrentSlicedBucket.size());
     ASSERT_EQ(1UL, valueProducer->mDimInfos.size());
     // Base for dimension key {}
@@ -4110,7 +4097,7 @@ TEST(NumericValueMetricProducerTest, TestSlicedState) {
     // Bucket status after screen state change OFF->ON.
     screenEvent = CreateScreenStateChangedEvent(bucketStartTimeNs + 15 * NS_PER_SEC,
                                                 android::view::DisplayStateEnum::DISPLAY_STATE_ON);
-    globalStateManager->onLogEvent(*screenEvent);
+    StateManager::getInstance().onLogEvent(*screenEvent);
     ASSERT_EQ(3UL, valueProducer->mCurrentSlicedBucket.size());
     ASSERT_EQ(1UL, valueProducer->mDimInfos.size());
     // Base for dimension key {}
@@ -4272,18 +4259,15 @@ TEST(NumericValueMetricProducerTest, TestSlicedStateWithMap) {
         }
     }
 
-    sp<StateManager> globalStateManager = sp<StateManager>::make();
-    StateTrackerMap stateTrackerMap = NumericValueMetricProducerTestHelper::createStateTrackerMap(
-            globalStateManager, util::SCREEN_STATE_CHANGED);
+    StateManager::getInstance().clear();
     sp<NumericValueMetricProducer> valueProducer =
             NumericValueMetricProducerTestHelper::createValueProducerWithState(
-                    pullerManager, stateTrackerMap, metric, {util::SCREEN_STATE_CHANGED},
-                    stateGroupMap);
+                    pullerManager, metric, {util::SCREEN_STATE_CHANGED}, stateGroupMap);
 
     // Set up StateManager and check that StateTrackers are initialized.
-    globalStateManager->addStateTracker(SCREEN_STATE_ATOM_ID)->registerListener(valueProducer);
-    EXPECT_EQ(1, globalStateManager->getStateTrackersCount());
-    EXPECT_EQ(1, globalStateManager->getListenersCount(SCREEN_STATE_ATOM_ID));
+    StateManager::getInstance().registerListener(SCREEN_STATE_ATOM_ID, valueProducer);
+    EXPECT_EQ(1, StateManager::getInstance().getStateTrackersCount());
+    EXPECT_EQ(1, StateManager::getInstance().getListenersCount(SCREEN_STATE_ATOM_ID));
 
     // Bucket status after metric initialized.
     ASSERT_EQ(1UL, valueProducer->mCurrentSlicedBucket.size());
@@ -4308,7 +4292,7 @@ TEST(NumericValueMetricProducerTest, TestSlicedStateWithMap) {
     // Bucket status after screen state change kStateUnknown->ON.
     auto screenEvent = CreateScreenStateChangedEvent(
             bucketStartTimeNs + 5 * NS_PER_SEC, android::view::DisplayStateEnum::DISPLAY_STATE_ON);
-    globalStateManager->onLogEvent(*screenEvent);
+    StateManager::getInstance().onLogEvent(*screenEvent);
     ASSERT_EQ(2UL, valueProducer->mCurrentSlicedBucket.size());
     ASSERT_EQ(1UL, valueProducer->mDimInfos.size());
     // Base for dimension key {}
@@ -4341,7 +4325,7 @@ TEST(NumericValueMetricProducerTest, TestSlicedStateWithMap) {
     // Both ON and VR are in the same state group, so the base should not change.
     screenEvent = CreateScreenStateChangedEvent(bucketStartTimeNs + 10 * NS_PER_SEC,
                                                 android::view::DisplayStateEnum::DISPLAY_STATE_VR);
-    globalStateManager->onLogEvent(*screenEvent);
+    StateManager::getInstance().onLogEvent(*screenEvent);
     ASSERT_EQ(2UL, valueProducer->mCurrentSlicedBucket.size());
     ASSERT_EQ(1UL, valueProducer->mDimInfos.size());
     // Base for dimension key {}
@@ -4374,7 +4358,7 @@ TEST(NumericValueMetricProducerTest, TestSlicedStateWithMap) {
     // Both ON and VR are in the same state group, so the base should not change.
     screenEvent = CreateScreenStateChangedEvent(bucketStartTimeNs + 12 * NS_PER_SEC,
                                                 android::view::DisplayStateEnum::DISPLAY_STATE_ON);
-    globalStateManager->onLogEvent(*screenEvent);
+    StateManager::getInstance().onLogEvent(*screenEvent);
     ASSERT_EQ(2UL, valueProducer->mCurrentSlicedBucket.size());
     ASSERT_EQ(1UL, valueProducer->mDimInfos.size());
     // Base for dimension key {}
@@ -4406,7 +4390,7 @@ TEST(NumericValueMetricProducerTest, TestSlicedStateWithMap) {
     // Bucket status after screen state change VR->OFF.
     screenEvent = CreateScreenStateChangedEvent(bucketStartTimeNs + 15 * NS_PER_SEC,
                                                 android::view::DisplayStateEnum::DISPLAY_STATE_OFF);
-    globalStateManager->onLogEvent(*screenEvent);
+    StateManager::getInstance().onLogEvent(*screenEvent);
     ASSERT_EQ(3UL, valueProducer->mCurrentSlicedBucket.size());
     ASSERT_EQ(1UL, valueProducer->mDimInfos.size());
     // Base for dimension key {}
@@ -4620,17 +4604,15 @@ TEST(NumericValueMetricProducerTest, TestSlicedStateWithPrimaryField_WithDimensi
                 return true;
             }));
 
-    sp<StateManager> globalStateManager = sp<StateManager>::make();
-    StateTrackerMap stateTrackerMap = NumericValueMetricProducerTestHelper::createStateTrackerMap(
-            globalStateManager, UID_PROCESS_STATE_ATOM_ID);
+    StateManager::getInstance().clear();
     sp<NumericValueMetricProducer> valueProducer =
             NumericValueMetricProducerTestHelper::createValueProducerWithState(
-                    pullerManager, stateTrackerMap, metric, {UID_PROCESS_STATE_ATOM_ID}, {});
+                    pullerManager, metric, {UID_PROCESS_STATE_ATOM_ID}, {});
 
     // Set up StateManager and check that StateTrackers are initialized.
-    globalStateManager->addStateTracker(UID_PROCESS_STATE_ATOM_ID)->registerListener(valueProducer);
-    EXPECT_EQ(1, globalStateManager->getStateTrackersCount());
-    EXPECT_EQ(1, globalStateManager->getListenersCount(UID_PROCESS_STATE_ATOM_ID));
+    StateManager::getInstance().registerListener(UID_PROCESS_STATE_ATOM_ID, valueProducer);
+    EXPECT_EQ(1, StateManager::getInstance().getStateTrackersCount());
+    EXPECT_EQ(1, StateManager::getInstance().getListenersCount(UID_PROCESS_STATE_ATOM_ID));
 
     // Bucket status after metric initialized.
     ASSERT_EQ(2UL, valueProducer->mCurrentSlicedBucket.size());
@@ -4640,7 +4622,7 @@ TEST(NumericValueMetricProducerTest, TestSlicedStateWithPrimaryField_WithDimensi
     auto uidProcessEvent =
             CreateUidProcessStateChangedEvent(bucketStartTimeNs + 20 * NS_PER_SEC, 1 /* uid */,
                                               android::app::PROCESS_STATE_IMPORTANT_FOREGROUND);
-    globalStateManager->onLogEvent(*uidProcessEvent);
+    StateManager::getInstance().onLogEvent(*uidProcessEvent);
     ASSERT_EQ(3UL, valueProducer->mCurrentSlicedBucket.size());
     ASSERT_EQ(2UL, valueProducer->mDimInfos.size());
 
@@ -4648,7 +4630,7 @@ TEST(NumericValueMetricProducerTest, TestSlicedStateWithPrimaryField_WithDimensi
     uidProcessEvent =
             CreateUidProcessStateChangedEvent(bucketStartTimeNs + 40 * NS_PER_SEC, 2 /* uid */,
                                               android::app::PROCESS_STATE_IMPORTANT_BACKGROUND);
-    globalStateManager->onLogEvent(*uidProcessEvent);
+    StateManager::getInstance().onLogEvent(*uidProcessEvent);
     ASSERT_EQ(4UL, valueProducer->mCurrentSlicedBucket.size());
     ASSERT_EQ(2UL, valueProducer->mDimInfos.size());
 
@@ -4678,7 +4660,7 @@ TEST(NumericValueMetricProducerTest, TestSlicedStateWithPrimaryField_WithDimensi
     uidProcessEvent =
             CreateUidProcessStateChangedEvent(bucket2StartTimeNs + 20 * NS_PER_SEC, 1 /* uid */,
                                               android::app::PROCESS_STATE_IMPORTANT_BACKGROUND);
-    globalStateManager->onLogEvent(*uidProcessEvent);
+    StateManager::getInstance().onLogEvent(*uidProcessEvent);
     ASSERT_EQ(3UL, valueProducer->mCurrentSlicedBucket.size());
     ASSERT_EQ(2UL, valueProducer->mDimInfos.size());
 
@@ -4686,7 +4668,7 @@ TEST(NumericValueMetricProducerTest, TestSlicedStateWithPrimaryField_WithDimensi
     uidProcessEvent =
             CreateUidProcessStateChangedEvent(bucket2StartTimeNs + 40 * NS_PER_SEC, 1 /* uid */,
                                               android::app::PROCESS_STATE_IMPORTANT_FOREGROUND);
-    globalStateManager->onLogEvent(*uidProcessEvent);
+    StateManager::getInstance().onLogEvent(*uidProcessEvent);
     ASSERT_EQ(3UL, valueProducer->mCurrentSlicedBucket.size());
     ASSERT_EQ(2UL, valueProducer->mDimInfos.size());
 
@@ -4823,20 +4805,18 @@ TEST(NumericValueMetricProducerTest, TestSlicedStateWithMissingDataInStateChange
                 return true;
             }));
 
-    sp<StateManager> globalStateManager = sp<StateManager>::make();
-    StateTrackerMap stateTrackerMap = NumericValueMetricProducerTestHelper::createStateTrackerMap(
-            globalStateManager, util::BATTERY_SAVER_MODE_STATE_CHANGED);
+    StateManager::getInstance().clear();
     sp<NumericValueMetricProducer> valueProducer =
             NumericValueMetricProducerTestHelper::createValueProducerWithState(
-                    pullerManager, stateTrackerMap, metric,
-                    {util::BATTERY_SAVER_MODE_STATE_CHANGED}, {});
+                    pullerManager, metric, {util::BATTERY_SAVER_MODE_STATE_CHANGED}, {});
     EXPECT_EQ(1, valueProducer->mSlicedStateAtoms.size());
 
     // Set up StateManager and check that StateTrackers are initialized.
-    globalStateManager->addStateTracker(util::BATTERY_SAVER_MODE_STATE_CHANGED)
-            ->registerListener(valueProducer);
-    EXPECT_EQ(1, globalStateManager->getStateTrackersCount());
-    EXPECT_EQ(1, globalStateManager->getListenersCount(util::BATTERY_SAVER_MODE_STATE_CHANGED));
+    StateManager::getInstance().registerListener(util::BATTERY_SAVER_MODE_STATE_CHANGED,
+                                                 valueProducer);
+    EXPECT_EQ(1, StateManager::getInstance().getStateTrackersCount());
+    EXPECT_EQ(1, StateManager::getInstance().getListenersCount(
+                         util::BATTERY_SAVER_MODE_STATE_CHANGED));
 
     // Bucket status after metric initialized.
     ASSERT_EQ(1UL, valueProducer->mCurrentSlicedBucket.size());
@@ -4858,7 +4838,7 @@ TEST(NumericValueMetricProducerTest, TestSlicedStateWithMissingDataInStateChange
     // Bucket status after battery saver mode ON event.
     unique_ptr<LogEvent> batterySaverOnEvent =
             CreateBatterySaverOnEvent(/*timestamp=*/bucketStartTimeNs + 10 * NS_PER_SEC);
-    globalStateManager->onLogEvent(*batterySaverOnEvent);
+    StateManager::getInstance().onLogEvent(*batterySaverOnEvent);
 
     // Base for dimension key {}
 
@@ -4890,7 +4870,7 @@ TEST(NumericValueMetricProducerTest, TestSlicedStateWithMissingDataInStateChange
     // in the pulled data.
     unique_ptr<LogEvent> batterySaverOffEvent =
             CreateBatterySaverOffEvent(/*timestamp=*/bucketStartTimeNs + 30 * NS_PER_SEC);
-    globalStateManager->onLogEvent(*batterySaverOffEvent);
+    StateManager::getInstance().onLogEvent(*batterySaverOffEvent);
 
     // Base for dimension key {} is cleared.
     ASSERT_EQ(0UL, valueProducer->mDimInfos.size());
@@ -4916,7 +4896,7 @@ TEST(NumericValueMetricProducerTest, TestSlicedStateWithMissingDataInStateChange
     // Bucket status after battery saver mode ON event.
     batterySaverOnEvent =
             CreateBatterySaverOnEvent(/*timestamp=*/bucketStartTimeNs + 40 * NS_PER_SEC);
-    globalStateManager->onLogEvent(*batterySaverOnEvent);
+    StateManager::getInstance().onLogEvent(*batterySaverOnEvent);
 
     // Base for dimension key {}
     ASSERT_EQ(1UL, valueProducer->mDimInfos.size());
@@ -5017,20 +4997,18 @@ TEST(NumericValueMetricProducerTest, TestSlicedStateWithMissingDataThenFlushBuck
                 return true;
             }));
 
-    sp<StateManager> globalStateManager = sp<StateManager>::make();
-    StateTrackerMap stateTrackerMap = NumericValueMetricProducerTestHelper::createStateTrackerMap(
-            globalStateManager, util::BATTERY_SAVER_MODE_STATE_CHANGED);
+    StateManager::getInstance().clear();
     sp<NumericValueMetricProducer> valueProducer =
             NumericValueMetricProducerTestHelper::createValueProducerWithState(
-                    pullerManager, stateTrackerMap, metric,
-                    {util::BATTERY_SAVER_MODE_STATE_CHANGED}, {});
+                    pullerManager, metric, {util::BATTERY_SAVER_MODE_STATE_CHANGED}, {});
     EXPECT_EQ(1, valueProducer->mSlicedStateAtoms.size());
 
     // Set up StateManager and check that StateTrackers are initialized.
-    globalStateManager->addStateTracker(util::BATTERY_SAVER_MODE_STATE_CHANGED)
-            ->registerListener(valueProducer);
-    EXPECT_EQ(1, globalStateManager->getStateTrackersCount());
-    EXPECT_EQ(1, globalStateManager->getListenersCount(util::BATTERY_SAVER_MODE_STATE_CHANGED));
+    StateManager::getInstance().registerListener(util::BATTERY_SAVER_MODE_STATE_CHANGED,
+                                                 valueProducer);
+    EXPECT_EQ(1, StateManager::getInstance().getStateTrackersCount());
+    EXPECT_EQ(1, StateManager::getInstance().getListenersCount(
+                         util::BATTERY_SAVER_MODE_STATE_CHANGED));
 
     // Bucket status after metric initialized.
     ASSERT_EQ(0UL, valueProducer->mCurrentSlicedBucket.size());
@@ -5040,7 +5018,7 @@ TEST(NumericValueMetricProducerTest, TestSlicedStateWithMissingDataThenFlushBuck
     // in the pulled data.
     unique_ptr<LogEvent> batterySaverOnEvent =
             CreateBatterySaverOnEvent(/*timestamp=*/bucketStartTimeNs + 10 * NS_PER_SEC);
-    globalStateManager->onLogEvent(*batterySaverOnEvent);
+    StateManager::getInstance().onLogEvent(*batterySaverOnEvent);
 
     ASSERT_EQ(0UL, valueProducer->mDimInfos.size());
     ASSERT_EQ(0UL, valueProducer->mCurrentSlicedBucket.size());
@@ -5119,20 +5097,18 @@ TEST(NumericValueMetricProducerTest, TestSlicedStateWithNoPullOnBucketBoundary) 
                 return true;
             }));
 
-    sp<StateManager> globalStateManager = sp<StateManager>::make();
-    StateTrackerMap stateTrackerMap = NumericValueMetricProducerTestHelper::createStateTrackerMap(
-            globalStateManager, util::BATTERY_SAVER_MODE_STATE_CHANGED);
+    StateManager::getInstance().clear();
     sp<NumericValueMetricProducer> valueProducer =
             NumericValueMetricProducerTestHelper::createValueProducerWithState(
-                    pullerManager, stateTrackerMap, metric,
-                    {util::BATTERY_SAVER_MODE_STATE_CHANGED}, {});
+                    pullerManager, metric, {util::BATTERY_SAVER_MODE_STATE_CHANGED}, {});
     EXPECT_EQ(1, valueProducer->mSlicedStateAtoms.size());
 
     // Set up StateManager and check that StateTrackers are initialized.
-    globalStateManager->addStateTracker(util::BATTERY_SAVER_MODE_STATE_CHANGED)
-            ->registerListener(valueProducer);
-    EXPECT_EQ(1, globalStateManager->getStateTrackersCount());
-    EXPECT_EQ(1, globalStateManager->getListenersCount(util::BATTERY_SAVER_MODE_STATE_CHANGED));
+    StateManager::getInstance().registerListener(util::BATTERY_SAVER_MODE_STATE_CHANGED,
+                                                 valueProducer);
+    EXPECT_EQ(1, StateManager::getInstance().getStateTrackersCount());
+    EXPECT_EQ(1, StateManager::getInstance().getListenersCount(
+                         util::BATTERY_SAVER_MODE_STATE_CHANGED));
 
     // Bucket status after metric initialized.
     ASSERT_EQ(1UL, valueProducer->mCurrentSlicedBucket.size());
@@ -5153,7 +5129,7 @@ TEST(NumericValueMetricProducerTest, TestSlicedStateWithNoPullOnBucketBoundary) 
     // Bucket status after battery saver mode ON event.
     unique_ptr<LogEvent> batterySaverOnEvent =
             CreateBatterySaverOnEvent(/*timestamp=*/bucketStartTimeNs + 10 * NS_PER_SEC);
-    globalStateManager->onLogEvent(*batterySaverOnEvent);
+    StateManager::getInstance().onLogEvent(*batterySaverOnEvent);
 
     ASSERT_EQ(1UL, valueProducer->mDimInfos.size());
     ASSERT_EQ(2UL, valueProducer->mCurrentSlicedBucket.size());
@@ -5181,7 +5157,7 @@ TEST(NumericValueMetricProducerTest, TestSlicedStateWithNoPullOnBucketBoundary) 
     // Bucket status after battery saver mode OFF event.
     unique_ptr<LogEvent> batterySaverOffEvent =
             CreateBatterySaverOffEvent(/*timestamp=*/bucketStartTimeNs + 20 * NS_PER_SEC);
-    globalStateManager->onLogEvent(*batterySaverOffEvent);
+    StateManager::getInstance().onLogEvent(*batterySaverOffEvent);
 
     ASSERT_EQ(1UL, valueProducer->mDimInfos.size());
     ASSERT_EQ(3UL, valueProducer->mCurrentSlicedBucket.size());
@@ -5218,7 +5194,7 @@ TEST(NumericValueMetricProducerTest, TestSlicedStateWithNoPullOnBucketBoundary) 
     // Bucket status after battery saver mode ON event.
     batterySaverOnEvent =
             CreateBatterySaverOnEvent(/*timestamp=*/bucket2StartTimeNs + 30 * NS_PER_SEC);
-    globalStateManager->onLogEvent(*batterySaverOnEvent);
+    StateManager::getInstance().onLogEvent(*batterySaverOnEvent);
 
     // Bucket split. all MetricDimensionKeys other than the current state key are trimmed.
     ASSERT_EQ(1UL, valueProducer->mDimInfos.size());
@@ -5342,25 +5318,24 @@ TEST(NumericValueMetricProducerTest, TestSlicedStateWithDataMissingInConditionCh
                 return true;
             }));
 
-    sp<StateManager> globalStateManager = sp<StateManager>::make();
-    StateTrackerMap stateTrackerMap = NumericValueMetricProducerTestHelper::createStateTrackerMap(
-            globalStateManager, util::BATTERY_SAVER_MODE_STATE_CHANGED);
+    StateManager::getInstance().clear();
     sp<NumericValueMetricProducer> valueProducer =
             NumericValueMetricProducerTestHelper::createValueProducerWithConditionAndState(
-                    pullerManager, stateTrackerMap, metric,
-                    {util::BATTERY_SAVER_MODE_STATE_CHANGED}, {}, ConditionState::kTrue);
+                    pullerManager, metric, {util::BATTERY_SAVER_MODE_STATE_CHANGED}, {},
+                    ConditionState::kTrue);
     EXPECT_EQ(1, valueProducer->mSlicedStateAtoms.size());
 
     // Set up StateManager and check that StateTrackers are initialized.
-    globalStateManager->addStateTracker(util::BATTERY_SAVER_MODE_STATE_CHANGED)
-            ->registerListener(valueProducer);
-    EXPECT_EQ(1, globalStateManager->getStateTrackersCount());
-    EXPECT_EQ(1, globalStateManager->getListenersCount(util::BATTERY_SAVER_MODE_STATE_CHANGED));
+    StateManager::getInstance().registerListener(util::BATTERY_SAVER_MODE_STATE_CHANGED,
+                                                 valueProducer);
+    EXPECT_EQ(1, StateManager::getInstance().getStateTrackersCount());
+    EXPECT_EQ(1, StateManager::getInstance().getListenersCount(
+                         util::BATTERY_SAVER_MODE_STATE_CHANGED));
 
     // Bucket status after battery saver mode ON event.
     unique_ptr<LogEvent> batterySaverOnEvent =
             CreateBatterySaverOnEvent(/*timestamp=*/bucketStartTimeNs + 10 * NS_PER_SEC);
-    globalStateManager->onLogEvent(*batterySaverOnEvent);
+    StateManager::getInstance().onLogEvent(*batterySaverOnEvent);
     // Base for dimension key {}
     ASSERT_EQ(1UL, valueProducer->mDimInfos.size());
     ASSERT_EQ(2UL, valueProducer->mCurrentSlicedBucket.size());
@@ -5414,7 +5389,7 @@ TEST(NumericValueMetricProducerTest, TestSlicedStateWithDataMissingInConditionCh
 
     unique_ptr<LogEvent> batterySaverOffEvent =
             CreateBatterySaverOffEvent(/*timestamp=*/bucketStartTimeNs + 35 * NS_PER_SEC);
-    globalStateManager->onLogEvent(*batterySaverOffEvent);
+    StateManager::getInstance().onLogEvent(*batterySaverOffEvent);
     ASSERT_EQ(1UL, valueProducer->mDimInfos.size());
     ASSERT_EQ(2UL, valueProducer->mCurrentSlicedBucket.size());
 
@@ -5442,7 +5417,7 @@ TEST(NumericValueMetricProducerTest, TestSlicedStateWithDataMissingInConditionCh
 
     batterySaverOnEvent =
             CreateBatterySaverOnEvent(/*timestamp=*/bucketStartTimeNs + 45 * NS_PER_SEC);
-    globalStateManager->onLogEvent(*batterySaverOnEvent);
+    StateManager::getInstance().onLogEvent(*batterySaverOnEvent);
     ASSERT_EQ(1UL, valueProducer->mDimInfos.size());
     itBase = valueProducer->mDimInfos.find(it->first.getDimensionKeyInWhat());
     EXPECT_TRUE(itBase->second.hasCurrentState);
@@ -5630,39 +5605,36 @@ TEST(NumericValueMetricProducerTest, TestSlicedStateWithMultipleDimensions) {
                 return true;
             }));
 
-    sp<StateManager> globalStateManager = sp<StateManager>::make();
-    StateTrackerMap stateTrackerMap = NumericValueMetricProducerTestHelper::createStateTrackerMap(
-            globalStateManager, UID_PROCESS_STATE_ATOM_ID);
+    StateManager::getInstance().clear();
     sp<NumericValueMetricProducer> valueProducer =
             NumericValueMetricProducerTestHelper::createValueProducerWithConditionAndState(
-                    pullerManager, stateTrackerMap, metric, {UID_PROCESS_STATE_ATOM_ID}, {},
-                    ConditionState::kTrue);
+                    pullerManager, metric, {UID_PROCESS_STATE_ATOM_ID}, {}, ConditionState::kTrue);
     EXPECT_EQ(1, valueProducer->mSlicedStateAtoms.size());
 
     // Set up StateManager and check that StateTrackers are initialized.
-    globalStateManager->addStateTracker(UID_PROCESS_STATE_ATOM_ID)->registerListener(valueProducer);
-    EXPECT_EQ(1, globalStateManager->getStateTrackersCount());
-    EXPECT_EQ(1, globalStateManager->getListenersCount(UID_PROCESS_STATE_ATOM_ID));
+    StateManager::getInstance().registerListener(UID_PROCESS_STATE_ATOM_ID, valueProducer);
+    EXPECT_EQ(1, StateManager::getInstance().getStateTrackersCount());
+    EXPECT_EQ(1, StateManager::getInstance().getListenersCount(UID_PROCESS_STATE_ATOM_ID));
 
     // Condition is true.
     auto uidProcessEvent =
             CreateUidProcessStateChangedEvent(bucketStartTimeNs + 10 * NS_PER_SEC, 1 /* uid */,
                                               android::app::PROCESS_STATE_IMPORTANT_FOREGROUND);
-    globalStateManager->onLogEvent(*uidProcessEvent);
+    StateManager::getInstance().onLogEvent(*uidProcessEvent);
     ASSERT_EQ(2UL, valueProducer->mDimInfos.size());
     ASSERT_EQ(4UL, valueProducer->mCurrentSlicedBucket.size());
 
     uidProcessEvent =
             CreateUidProcessStateChangedEvent(bucketStartTimeNs + 20 * NS_PER_SEC, 1 /* uid */,
                                               android::app::PROCESS_STATE_IMPORTANT_BACKGROUND);
-    globalStateManager->onLogEvent(*uidProcessEvent);
+    StateManager::getInstance().onLogEvent(*uidProcessEvent);
     ASSERT_EQ(2UL, valueProducer->mDimInfos.size());
     ASSERT_EQ(6UL, valueProducer->mCurrentSlicedBucket.size());
 
     uidProcessEvent =
             CreateUidProcessStateChangedEvent(bucketStartTimeNs + 25 * NS_PER_SEC, 2 /* uid */,
                                               android::app::PROCESS_STATE_IMPORTANT_BACKGROUND);
-    globalStateManager->onLogEvent(*uidProcessEvent);
+    StateManager::getInstance().onLogEvent(*uidProcessEvent);
     ASSERT_EQ(3UL, valueProducer->mDimInfos.size());
     ASSERT_EQ(8UL, valueProducer->mCurrentSlicedBucket.size());
 
@@ -5692,7 +5664,7 @@ TEST(NumericValueMetricProducerTest, TestSlicedStateWithMultipleDimensions) {
     uidProcessEvent =
             CreateUidProcessStateChangedEvent(bucket2StartTimeNs + 30 * NS_PER_SEC, 2 /* uid */,
                                               android::app::PROCESS_STATE_IMPORTANT_FOREGROUND);
-    globalStateManager->onLogEvent(*uidProcessEvent);
+    StateManager::getInstance().onLogEvent(*uidProcessEvent);
     ASSERT_EQ(3UL, valueProducer->mDimInfos.size());
     ASSERT_EQ(4UL, valueProducer->mCurrentSlicedBucket.size());
 
@@ -5796,26 +5768,25 @@ TEST(NumericValueMetricProducerTest, TestSlicedStateWithCondition) {
                 return true;
             }));
 
-    sp<StateManager> globalStateManager = sp<StateManager>::make();
-    StateTrackerMap stateTrackerMap = NumericValueMetricProducerTestHelper::createStateTrackerMap(
-            globalStateManager, util::BATTERY_SAVER_MODE_STATE_CHANGED);
+    StateManager::getInstance().clear();
     sp<NumericValueMetricProducer> valueProducer =
             NumericValueMetricProducerTestHelper::createValueProducerWithConditionAndState(
-                    pullerManager, stateTrackerMap, metric,
-                    {util::BATTERY_SAVER_MODE_STATE_CHANGED}, {}, ConditionState::kFalse);
+                    pullerManager, metric, {util::BATTERY_SAVER_MODE_STATE_CHANGED}, {},
+                    ConditionState::kFalse);
     EXPECT_EQ(1, valueProducer->mSlicedStateAtoms.size());
 
     // Set up StateManager and check that StateTrackers are initialized.
-    globalStateManager->addStateTracker(util::BATTERY_SAVER_MODE_STATE_CHANGED)
-            ->registerListener(valueProducer);
-    EXPECT_EQ(1, globalStateManager->getStateTrackersCount());
-    EXPECT_EQ(1, globalStateManager->getListenersCount(util::BATTERY_SAVER_MODE_STATE_CHANGED));
+    StateManager::getInstance().registerListener(util::BATTERY_SAVER_MODE_STATE_CHANGED,
+                                                 valueProducer);
+    EXPECT_EQ(1, StateManager::getInstance().getStateTrackersCount());
+    EXPECT_EQ(1, StateManager::getInstance().getListenersCount(
+                         util::BATTERY_SAVER_MODE_STATE_CHANGED));
 
     // Bucket status after battery saver mode ON event.
     // Condition is false so we do nothing.
     unique_ptr<LogEvent> batterySaverOnEvent =
             CreateBatterySaverOnEvent(/*timestamp=*/bucketStartTimeNs + 10 * NS_PER_SEC);
-    globalStateManager->onLogEvent(*batterySaverOnEvent);
+    StateManager::getInstance().onLogEvent(*batterySaverOnEvent);
     EXPECT_EQ(0UL, valueProducer->mCurrentSlicedBucket.size());
     EXPECT_EQ(0UL, valueProducer->mDimInfos.size());
 
@@ -5853,7 +5824,7 @@ TEST(NumericValueMetricProducerTest, TestSlicedStateWithCondition) {
     // Bucket status after battery saver mode OFF event.
     unique_ptr<LogEvent> batterySaverOffEvent =
             CreateBatterySaverOffEvent(/*timestamp=*/bucketStartTimeNs + 30 * NS_PER_SEC);
-    globalStateManager->onLogEvent(*batterySaverOffEvent);
+    StateManager::getInstance().onLogEvent(*batterySaverOffEvent);
     // Base for dimension key {}
     ASSERT_EQ(1UL, valueProducer->mDimInfos.size());
     itBase = valueProducer->mDimInfos.find(DEFAULT_DIMENSION_KEY);
@@ -6006,26 +5977,25 @@ TEST(NumericValueMetricProducerTest, TestSlicedStateWithConditionFalseMultipleBu
                 return true;
             }));
 
-    sp<StateManager> globalStateManager = sp<StateManager>::make();
-    StateTrackerMap stateTrackerMap = NumericValueMetricProducerTestHelper::createStateTrackerMap(
-            globalStateManager, util::BATTERY_SAVER_MODE_STATE_CHANGED);
+    StateManager::getInstance().clear();
     sp<NumericValueMetricProducer> valueProducer =
             NumericValueMetricProducerTestHelper::createValueProducerWithConditionAndState(
-                    pullerManager, stateTrackerMap, metric,
-                    {util::BATTERY_SAVER_MODE_STATE_CHANGED}, {}, ConditionState::kFalse);
+                    pullerManager, metric, {util::BATTERY_SAVER_MODE_STATE_CHANGED}, {},
+                    ConditionState::kFalse);
     EXPECT_EQ(1, valueProducer->mSlicedStateAtoms.size());
 
     // Set up StateManager and check that StateTrackers are initialized.
-    globalStateManager->addStateTracker(util::BATTERY_SAVER_MODE_STATE_CHANGED)
-            ->registerListener(valueProducer);
-    EXPECT_EQ(1, globalStateManager->getStateTrackersCount());
-    EXPECT_EQ(1, globalStateManager->getListenersCount(util::BATTERY_SAVER_MODE_STATE_CHANGED));
+    StateManager::getInstance().registerListener(util::BATTERY_SAVER_MODE_STATE_CHANGED,
+                                                 valueProducer);
+    EXPECT_EQ(1, StateManager::getInstance().getStateTrackersCount());
+    EXPECT_EQ(1, StateManager::getInstance().getListenersCount(
+                         util::BATTERY_SAVER_MODE_STATE_CHANGED));
 
     // Bucket status after battery saver mode ON event.
     // Condition is false so we do nothing.
     unique_ptr<LogEvent> batterySaverOnEvent =
             CreateBatterySaverOnEvent(/*timestamp=*/bucketStartTimeNs + 10 * NS_PER_SEC);
-    globalStateManager->onLogEvent(*batterySaverOnEvent);
+    StateManager::getInstance().onLogEvent(*batterySaverOnEvent);
     EXPECT_EQ(0UL, valueProducer->mCurrentSlicedBucket.size());
     EXPECT_EQ(0UL, valueProducer->mDimInfos.size());
 
@@ -6037,7 +6007,7 @@ TEST(NumericValueMetricProducerTest, TestSlicedStateWithConditionFalseMultipleBu
     // Bucket status after battery saver mode OFF event.
     unique_ptr<LogEvent> batterySaverOffEvent =
             CreateBatterySaverOffEvent(/*timestamp=*/bucketStartTimeNs + 30 * NS_PER_SEC);
-    globalStateManager->onLogEvent(*batterySaverOffEvent);
+    StateManager::getInstance().onLogEvent(*batterySaverOffEvent);
     ASSERT_EQ(1UL, valueProducer->mDimInfos.size());
     ASSERT_EQ(3UL, valueProducer->mCurrentSlicedBucket.size());
 
@@ -6057,7 +6027,7 @@ TEST(NumericValueMetricProducerTest, TestSlicedStateWithConditionFalseMultipleBu
     // Battery saver mode ON event. Nothing change since the condition is false.
     batterySaverOnEvent =
             CreateBatterySaverOnEvent(/*timestamp=*/bucket2StartTimeNs + 30 * NS_PER_SEC);
-    globalStateManager->onLogEvent(*batterySaverOnEvent);
+    StateManager::getInstance().onLogEvent(*batterySaverOnEvent);
 
     // Pull at end of second bucket. Since no new data is seen, mDimInfos will be cleared.
     allData.clear();
@@ -6218,18 +6188,16 @@ TEST(NumericValueMetricProducerTest, TestSlicedStateWithMultipleDimensionsMissin
                 return true;
             }));
 
-    sp<StateManager> globalStateManager = sp<StateManager>::make();
-    StateTrackerMap stateTrackerMap = NumericValueMetricProducerTestHelper::createStateTrackerMap(
-            globalStateManager, UID_PROCESS_STATE_ATOM_ID);
+    StateManager::getInstance().clear();
     sp<NumericValueMetricProducer> valueProducer =
             NumericValueMetricProducerTestHelper::createValueProducerWithState(
-                    pullerManager, stateTrackerMap, metric, {UID_PROCESS_STATE_ATOM_ID}, {});
+                    pullerManager, metric, {UID_PROCESS_STATE_ATOM_ID}, {});
     EXPECT_EQ(1, valueProducer->mSlicedStateAtoms.size());
 
     // Set up StateManager and check that StateTrackers are initialized.
-    globalStateManager->addStateTracker(UID_PROCESS_STATE_ATOM_ID)->registerListener(valueProducer);
-    EXPECT_EQ(1, globalStateManager->getStateTrackersCount());
-    EXPECT_EQ(1, globalStateManager->getListenersCount(UID_PROCESS_STATE_ATOM_ID));
+    StateManager::getInstance().registerListener(UID_PROCESS_STATE_ATOM_ID, valueProducer);
+    EXPECT_EQ(1, StateManager::getInstance().getStateTrackersCount());
+    EXPECT_EQ(1, StateManager::getInstance().getListenersCount(UID_PROCESS_STATE_ATOM_ID));
 
     ASSERT_EQ(3UL, valueProducer->mDimInfos.size());
     ASSERT_EQ(3UL, valueProducer->mCurrentSlicedBucket.size());
@@ -6238,14 +6206,14 @@ TEST(NumericValueMetricProducerTest, TestSlicedStateWithMultipleDimensionsMissin
     auto uidProcessEvent =
             CreateUidProcessStateChangedEvent(bucketStartTimeNs + 20 * NS_PER_SEC, 1 /* uid */,
                                               android::app::PROCESS_STATE_IMPORTANT_BACKGROUND);
-    globalStateManager->onLogEvent(*uidProcessEvent);
+    StateManager::getInstance().onLogEvent(*uidProcessEvent);
     ASSERT_EQ(2UL, valueProducer->mDimInfos.size());
     ASSERT_EQ(4UL, valueProducer->mCurrentSlicedBucket.size());
 
     uidProcessEvent =
             CreateUidProcessStateChangedEvent(bucketStartTimeNs + 25 * NS_PER_SEC, 2 /* uid */,
                                               android::app::PROCESS_STATE_IMPORTANT_BACKGROUND);
-    globalStateManager->onLogEvent(*uidProcessEvent);
+    StateManager::getInstance().onLogEvent(*uidProcessEvent);
     ASSERT_EQ(2UL, valueProducer->mDimInfos.size());
     ASSERT_EQ(5UL, valueProducer->mCurrentSlicedBucket.size());
 
@@ -6266,7 +6234,7 @@ TEST(NumericValueMetricProducerTest, TestSlicedStateWithMultipleDimensionsMissin
     uidProcessEvent =
             CreateUidProcessStateChangedEvent(bucket2StartTimeNs + 30 * NS_PER_SEC, 2 /* uid */,
                                               android::app::PROCESS_STATE_IMPORTANT_FOREGROUND);
-    globalStateManager->onLogEvent(*uidProcessEvent);
+    StateManager::getInstance().onLogEvent(*uidProcessEvent);
     ASSERT_EQ(3UL, valueProducer->mDimInfos.size());
     ASSERT_EQ(4UL, valueProducer->mCurrentSlicedBucket.size());
 
@@ -7176,20 +7144,18 @@ TEST(NumericValueMetricProducerTest_ConditionCorrection, TestLateStateChangeSlic
                 return true;
             }));
 
-    sp<StateManager> globalStateManager = sp<StateManager>::make();
-    StateTrackerMap stateTrackerMap = NumericValueMetricProducerTestHelper::createStateTrackerMap(
-            globalStateManager, util::SCREEN_STATE_CHANGED);
+    StateManager::getInstance().clear();
     sp<NumericValueMetricProducer> valueProducer =
             NumericValueMetricProducerTestHelper::createValueProducerWithState(
-                    pullerManager, stateTrackerMap, metric, {util::SCREEN_STATE_CHANGED}, {});
+                    pullerManager, metric, {util::SCREEN_STATE_CHANGED}, {});
 
     // Set up StateManager and check that StateTrackers are initialized.
-    globalStateManager->addStateTracker(SCREEN_STATE_ATOM_ID)->registerListener(valueProducer);
+    StateManager::getInstance().registerListener(SCREEN_STATE_ATOM_ID, valueProducer);
 
     // Bucket status after screen state change kStateUnknown->OFF
     auto screenEvent = CreateScreenStateChangedEvent(
             bucketStartTimeNs + 5 * NS_PER_SEC, android::view::DisplayStateEnum::DISPLAY_STATE_OFF);
-    globalStateManager->onLogEvent(*screenEvent);
+    StateManager::getInstance().onLogEvent(*screenEvent);
     ASSERT_EQ(2UL, valueProducer->mCurrentSlicedBucket.size());
 
     // Value for dimension, state key {{}, OFF}
@@ -7202,7 +7168,7 @@ TEST(NumericValueMetricProducerTest_ConditionCorrection, TestLateStateChangeSlic
     // with 10 seconds delay
     screenEvent = CreateScreenStateChangedEvent(bucket2StartTimeNs + 10 * NS_PER_SEC,
                                                 android::view::DisplayStateEnum::DISPLAY_STATE_ON);
-    globalStateManager->onLogEvent(*screenEvent);
+    StateManager::getInstance().onLogEvent(*screenEvent);
     // Bucket flush will trim all MetricDimensionKeys besides the current state key.
     ASSERT_EQ(1UL, valueProducer->mCurrentSlicedBucket.size());
     ASSERT_EQ(1UL, valueProducer->mDimInfos.size());
@@ -7217,7 +7183,7 @@ TEST(NumericValueMetricProducerTest_ConditionCorrection, TestLateStateChangeSlic
     // Bucket status after screen state change ON->OFF, forces bucket flush and new bucket start
     screenEvent = CreateScreenStateChangedEvent(bucket3StartTimeNs,
                                                 android::view::DisplayStateEnum::DISPLAY_STATE_OFF);
-    globalStateManager->onLogEvent(*screenEvent);
+    StateManager::getInstance().onLogEvent(*screenEvent);
     ASSERT_EQ(1UL, valueProducer->mCurrentSlicedBucket.size());
     ASSERT_EQ(1UL, valueProducer->mDimInfos.size());
 
@@ -7231,7 +7197,7 @@ TEST(NumericValueMetricProducerTest_ConditionCorrection, TestLateStateChangeSlic
     // Bucket status after screen state change OFF->ON, forces bucket flush and new bucket start
     screenEvent = CreateScreenStateChangedEvent(bucket4StartTimeNs,
                                                 android::view::DisplayStateEnum::DISPLAY_STATE_ON);
-    globalStateManager->onLogEvent(*screenEvent);
+    StateManager::getInstance().onLogEvent(*screenEvent);
     ASSERT_EQ(1UL, valueProducer->mCurrentSlicedBucket.size());
     ASSERT_EQ(1UL, valueProducer->mDimInfos.size());
 

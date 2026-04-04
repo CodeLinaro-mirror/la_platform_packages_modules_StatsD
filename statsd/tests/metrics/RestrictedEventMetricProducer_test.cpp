@@ -4,7 +4,6 @@
 
 #include "flags/FlagProvider.h"
 #include "metrics_test_helper.h"
-#include "src/state/StateManager.h"
 #include "stats_annotations.h"
 #include "tests/statsd_test_util.h"
 #include "utils/DbUtils.h"
@@ -16,7 +15,6 @@ namespace os {
 namespace statsd {
 
 using namespace testing;
-using std::map;
 using std::string;
 using std::stringstream;
 using std::to_string;
@@ -62,7 +60,7 @@ TEST_F(RestrictedEventMetricProducerTest, TestOnMatchedLogEventMultipleEvents) {
                                            /*conditionIndex=*/-1,
                                            /*initialConditionCache=*/{}, new ConditionWizard(),
                                            /*protoHash=*/0x1234567890,
-                                           /*startTimeNs=*/0, provider, /*stateTrackerMap=*/{});
+                                           /*startTimeNs=*/0, provider);
     std::unique_ptr<LogEvent> event1 = CreateRestrictedLogEvent(/*atomTag=*/123, /*timestampNs=*/1);
     std::unique_ptr<LogEvent> event2 = CreateRestrictedLogEvent(/*atomTag=*/123, /*timestampNs=*/3);
 
@@ -96,7 +94,7 @@ TEST_F(RestrictedEventMetricProducerTest, TestOnMatchedLogEventMultipleFields) {
                                            /*conditionIndex=*/-1,
                                            /*initialConditionCache=*/{}, new ConditionWizard(),
                                            /*protoHash=*/0x1234567890,
-                                           /*startTimeNs=*/0, provider, /*stateTrackerMap=*/{});
+                                           /*startTimeNs=*/0, provider);
     AStatsEvent* statsEvent = AStatsEvent_obtain();
     AStatsEvent_setAtomId(statsEvent, 1);
     AStatsEvent_addInt32Annotation(statsEvent, ASTATSLOG_ANNOTATION_ID_RESTRICTION_CATEGORY,
@@ -140,7 +138,7 @@ TEST_F(RestrictedEventMetricProducerTest, TestOnMatchedLogEventWithCondition) {
                                            /*initialConditionCache=*/{ConditionState::kUnknown},
                                            new ConditionWizard(),
                                            /*protoHash=*/0x1234567890,
-                                           /*startTimeNs=*/0, provider, /*stateTrackerMap=*/{});
+                                           /*startTimeNs=*/0, provider);
     std::unique_ptr<LogEvent> event1 = CreateRestrictedLogEvent(/*atomTag=*/123, /*timestampNs=*/1);
     std::unique_ptr<LogEvent> event2 = CreateRestrictedLogEvent(/*atomTag=*/123, /*timestampNs=*/3);
 
@@ -173,7 +171,7 @@ TEST_F(RestrictedEventMetricProducerTest, TestOnDumpReportNoOp) {
                                            /*conditionIndex=*/-1,
                                            /*initialConditionCache=*/{}, new ConditionWizard(),
                                            /*protoHash=*/0x1234567890,
-                                           /*startTimeNs=*/0, provider, /*stateTrackerMap=*/{});
+                                           /*startTimeNs=*/0, provider);
     std::unique_ptr<LogEvent> event1 = CreateRestrictedLogEvent(/*timestampNs=*/1);
     producer.onMatchedLogEvent(/*matcherIndex=*/1, *event1);
     ProtoOutputStream output;
@@ -195,7 +193,7 @@ TEST_F(RestrictedEventMetricProducerTest, TestOnMetricRemove) {
                                            /*conditionIndex=*/-1,
                                            /*initialConditionCache=*/{}, new ConditionWizard(),
                                            /*protoHash=*/0x1234567890,
-                                           /*startTimeNs=*/0, provider, /*stateTrackerMap=*/{});
+                                           /*startTimeNs=*/0, provider);
     EXPECT_FALSE(metricTableExist(metricId1));
 
     std::unique_ptr<LogEvent> event1 = CreateRestrictedLogEvent(/*timestampNs=*/1);
@@ -215,7 +213,7 @@ TEST_F(RestrictedEventMetricProducerTest, TestRestrictedEventMetricTtlDeletesFir
                                            /*conditionIndex=*/-1,
                                            /*initialConditionCache=*/{}, new ConditionWizard(),
                                            /*protoHash=*/0x1234567890,
-                                           /*startTimeNs=*/0, provider, /*stateTrackerMap=*/{});
+                                           /*startTimeNs=*/0, provider);
 
     int64_t currentTimeNs = getWallClockNs();
     int64_t eightDaysAgo = currentTimeNs - 8 * 24 * 3600 * NS_PER_SEC;
@@ -258,7 +256,7 @@ TEST_F(RestrictedEventMetricProducerTest, TestLoadMetricMetadataSetsCategory) {
                                            /*conditionIndex=*/-1,
                                            /*initialConditionCache=*/{}, new ConditionWizard(),
                                            /*protoHash=*/0x1234567890,
-                                           /*startTimeNs=*/0, provider, /*stateTrackerMap=*/{});
+                                           /*startTimeNs=*/0, provider);
 
     producer.loadMetricMetadataFromProto(metricMetadata);
 

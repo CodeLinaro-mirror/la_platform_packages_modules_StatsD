@@ -60,8 +60,7 @@ MetricProducer::MetricProducer(
         const vector<int>& slicedStateAtoms,
         const unordered_map<int, unordered_map<int, int64_t>>& stateGroupMap,
         const optional<bool> splitBucketForAppUpgrade,
-        const wp<ConfigMetadataProvider> configMetadataProvider,
-        const StateTrackerMap& stateTrackerMap)
+        const wp<ConfigMetadataProvider> configMetadataProvider)
     : mMetricId(metricId),
       mProtoHash(protoHash),
       mConfigKey(key),
@@ -86,8 +85,7 @@ MetricProducer::MetricProducer(
       mHasHitGuardrail(false),
       mSampledWhatFields({}),
       mShardCount(0),
-      mConfigMetadataProvider(configMetadataProvider),
-      mStateTrackerMap(stateTrackerMap) {
+      mConfigMetadataProvider(configMetadataProvider) {
 }
 
 void MetricProducer::onConfigUpdatedLocked(
@@ -357,13 +355,8 @@ void MetricProducer::writeActiveMetricToProtoOutputStream(
     }
 }
 
-FieldValue MetricProducer::queryStateValue(int32_t atomId,
-                                           const HashableDimensionKey& queryKey) const {
-    auto it = mStateTrackerMap.find(atomId);
-    if (it == mStateTrackerMap.end()) {
-        return FieldValue(Field(atomId, 0), Value(StateTracker::kStateUnknown));
-    }
-    return it->second->getStateValue(queryKey);
+FieldValue MetricProducer::queryStateValue(int32_t atomId, const HashableDimensionKey& queryKey) {
+    return StateManager::getInstance().getStateValue(atomId, queryKey);
 }
 
 void MetricProducer::mapStateValue(int32_t atomId, FieldValue* value) {
@@ -494,22 +487,6 @@ size_t MetricProducer::computeSkippedBucketSizeLocked(const SkippedBucket& skipp
     return skippedBucketSize;
 }
 
-void MetricProducer::onFirstRef() {
-    std::lock_guard lock(mMutex);
-    prepareStatesLocked();
-}
-
-void MetricProducer::prepareStatesLocked() {
-    for (auto& [atomId, stateTracker] : mStateTrackerMap) {
-        stateTracker->registerListener(wp<StateListener>::fromExisting(this));
-    }
-}
-
-MetricProducer::~MetricProducer() {
-    for (const auto& [atomId, stateTracker] : mStateTrackerMap) {
-        stateTracker->unregisterListener(wp<StateListener>::fromExisting(this));
-    }
-}
 }  // namespace statsd
 }  // namespace os
 }  // namespace android

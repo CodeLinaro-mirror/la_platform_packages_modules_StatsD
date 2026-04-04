@@ -39,7 +39,6 @@
 #include "config/ConfigManager.h"
 #include "flags/FlagProvider.h"
 #include "guardrail/StatsdStats.h"
-#include "state/StateManager.h"
 #include "stats_log_util.h"
 #include "storage/StorageManager.h"
 #include "subscriber/SubscriberReporter.h"
@@ -237,7 +236,7 @@ StatsService::StatsService(const sp<UidMap>& uidMap, shared_ptr<LogEventQueue> q
                 mConfigManager->SendRestrictedMetricsBroadcast(configPackages, key.GetId(),
                                                                delegateUids, restrictedMetrics);
             },
-            mAtomsInUseChangeDispatcher, /*globalStateManager=*/sp<StateManager>::make());
+            mAtomsInUseChangeDispatcher);
 
     mUidMap->setListener(mProcessor);
     mConfigManager->AddListener(mProcessor);

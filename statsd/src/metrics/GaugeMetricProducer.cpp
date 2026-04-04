@@ -101,7 +101,6 @@ GaugeMetricProducer::GaugeMetricProducer(
         const int atomId, const int64_t timeBaseNs, const int64_t startTimeNs,
         const sp<StatsPullerManager>& pullerManager,
         const wp<ConfigMetadataProvider> configMetadataProvider,
-        const StateTrackerMap& stateTrackerMap,
         const unordered_map<int, shared_ptr<Activation>>& eventActivationMap,
         const unordered_map<int, vector<shared_ptr<Activation>>>& eventDeactivationMap,
         const vector<int>& slicedStateAtoms,
@@ -109,8 +108,7 @@ GaugeMetricProducer::GaugeMetricProducer(
         const size_t dimensionSoftLimit, const size_t dimensionHardLimit)
     : MetricProducer(metric.id(), key, timeBaseNs, conditionIndex, initialConditionCache, wizard,
                      protoHash, eventActivationMap, eventDeactivationMap, slicedStateAtoms,
-                     stateGroupMap, getAppUpgradeBucketSplit(metric), configMetadataProvider,
-                     stateTrackerMap),
+                     stateGroupMap, getAppUpgradeBucketSplit(metric), configMetadataProvider),
       mWhatMatcherIndex(whatMatcherIndex),
       mEventMatcherWizard(matcherWizard),
       mPullerManager(pullerManager),

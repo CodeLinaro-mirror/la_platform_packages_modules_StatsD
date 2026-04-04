@@ -122,8 +122,7 @@ StatsLogProcessor::StatsLogProcessor(
         const std::function<bool(const int&, const vector<int64_t>&)>& activateBroadcast,
         const std::function<void(const ConfigKey&, const string&, const vector<int64_t>&)>&
                 sendRestrictedMetricsBroadcast,
-        const std::shared_ptr<AtomsInUseChangeListener>& atomsInUseChangeListener,
-        const sp<StateManager>& globalStateManager)
+        const std::shared_ptr<AtomsInUseChangeListener>& atomsInUseChangeListener)
     : mLastTtlTime(0),
       mLastFlushRestrictedTime(0),
       mLastDbGuardrailEnforcementTime(0),
@@ -135,7 +134,6 @@ StatsLogProcessor::StatsLogProcessor(
       mAnomalyAlarmMonitor(anomalyAlarmMonitor),
       mPeriodicAlarmMonitor(periodicAlarmMonitor),
       mAtomsInUseChangeListener(atomsInUseChangeListener),
-      mGlobalStateManager(globalStateManager),
       mSendBroadcast(sendBroadcast),
       mSendActivationBroadcast(activateBroadcast),
       mSendRestrictedMetricsBroadcast(sendRestrictedMetricsBroadcast),
@@ -469,16 +467,8 @@ void StatsLogProcessor::OnLogEvent(LogEvent* event, int64_t elapsedRealtimeNs) {
         mapIsolatedUidToHostUidIfNecessaryLocked(event);
     }
 
-    if (mLogSourceHandler->checkLogCredentials(event->GetUid(), atomId)) {
-        if (atomId == util::STATS_SOCKET_LOSS_REPORTED) {
-            // Hard coded logic to handle socket loss info to highlight metric corruption reason
-            const optional<SocketLossInfo>& lossInfo = toSocketLossInfo(*event);
-            if (lossInfo) {
-                mGlobalStateManager->onLogEventLost(*lossInfo);
-            }
-        } else {
-            mGlobalStateManager->onLogEvent(*event);
-        }
+    if (mLogSourceHandler->checkLogCredentials(event->GetUid(), event->GetTagId())) {
+        StateManager::getInstance().onLogEvent(*event);
     }
 
     if (mMetricsManagers.empty()) {
@@ -516,8 +506,7 @@ void StatsLogProcessor::OnLogEvent(LogEvent* event, int64_t elapsedRealtimeNs) {
     std::unordered_set<int> uidsWithActiveConfigsChanged;
     std::unordered_map<int, vector<int64_t>> activeConfigsPerUid;
 
-    // Pass the event to metrics managers. ScopedStateManager (if present) receives events within
-    // MetricsManager::onLogEvent.
+    // pass the event to metrics managers.
     for (auto& pair : mMetricsManagers) {
         if (event->isRestricted() && !pair.second->hasRestrictedMetricsDelegate()) {
             continue;
@@ -624,9 +613,9 @@ void StatsLogProcessor::OnConfigUpdatedLocked(const int64_t timestampNs, const C
     }
     // Create new config if this is not a modular update or if this is a new config.
     if (!modularUpdate || it == mMetricsManagers.end()) {
-        sp<MetricsManager> newMetricsManager = new MetricsManager(
-                key, config, mTimeBaseNs, timestampNs, mUidMap, mPullerManager,
-                mAnomalyAlarmMonitor, mPeriodicAlarmMonitor, mGlobalStateManager);
+        sp<MetricsManager> newMetricsManager =
+                new MetricsManager(key, config, mTimeBaseNs, timestampNs, mUidMap, mPullerManager,
+                                   mAnomalyAlarmMonitor, mPeriodicAlarmMonitor);
         configValid = newMetricsManager->isConfigValid();
         if (configValid) {
             newMetricsManager->init();
@@ -652,9 +641,8 @@ void StatsLogProcessor::OnConfigUpdatedLocked(const int64_t timestampNs, const C
         }
     } else {
         // Preserve the existing MetricsManager, update necessary components and metadata in place.
-        configValid =
-                it->second->updateConfig(config, mTimeBaseNs, timestampNs, mAnomalyAlarmMonitor,
-                                         mPeriodicAlarmMonitor, mGlobalStateManager);
+        configValid = it->second->updateConfig(config, mTimeBaseNs, timestampNs,
+                                               mAnomalyAlarmMonitor, mPeriodicAlarmMonitor);
         if (configValid && it->second->hasRestrictedMetricsDelegate()) {
             mSendRestrictedMetricsBroadcast(key, it->second->getRestrictedMetricsDelegate(),
                                             it->second->getAllMetricIds());
@@ -682,8 +670,6 @@ void StatsLogProcessor::OnConfigUpdatedLocked(const int64_t timestampNs, const C
         mMetricsManagers.erase(key);
         mUidMap->OnConfigRemoved(key);
     }
-
-    mGlobalStateManager->trimStateTrackers();
 
     updateAtomIdsInUseLocked();
 }
@@ -935,7 +921,6 @@ void StatsLogProcessor::OnConfigRemoved(const ConfigKey& key) {
         }
         mMetricsManagers.erase(it);
         mUidMap->OnConfigRemoved(key);
-        mGlobalStateManager->trimStateTrackers();
     }
     StatsdStats::getInstance().noteConfigRemoved(key);
 
@@ -1599,7 +1584,7 @@ void StatsLogProcessor::updateAtomIdsInUseLocked() const {
     for (const auto& metricsManager : mMetricsManagers) {
         metricsManager.second->addAllAtomIds(allAtomIds);
     }
-    mGlobalStateManager->addAllAtomIds(allAtomIds);
+    StateManager::getInstance().addAllAtomIds(allAtomIds);
 #ifdef STATSD_DEBUG
     for (auto atomId : allAtomIds) {
         VLOG("Atom in use %d", atomId);
@@ -1656,8 +1641,8 @@ void StatsLogProcessor::processQueueOverflowStatsLocked() {
             continue;
         }
 
-        mGlobalStateManager->notifyStateTrackersAboutLostAtom(atomId,
-                                                              DATA_CORRUPTED_EVENT_QUEUE_OVERFLOW);
+        StateManager::getInstance().notifyStateTrackersAboutLostAtom(
+                atomId, DATA_CORRUPTED_EVENT_QUEUE_OVERFLOW);
     }
     mQueueOverflowAtomsStats = std::move(queueOverflowStats);
 }
