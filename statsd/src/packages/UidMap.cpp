@@ -89,8 +89,31 @@ bool omitUid(int32_t uid, const string& packageName, const UidMapOptions& option
     if (options.omitSystemUids && uid >= 0 && uid % AID_USER_OFFSET < AID_APP_START) {
         return true;
     }
-    // If omitUnusedUids is true, omit the uid unless it is in the used set.
-    return options.omitUnusedUids && !options.usedUids.contains(uid);
+
+    // If omitUnusedUids is false, then we should not omit other uids.
+    if (!options.omitUnusedUids) {
+        return false;
+    }
+
+    // If the uid is used, then we should not omit it.
+    if (options.usedUids.contains(uid)) {
+        return false;
+    }
+
+    // If the uid is an app uid, then we should check if the sdk sandbox or pcc component uid is
+    // used. If so, then we should not omit the app uid.
+    if (uid >= 0) {
+        const int appId = uid % AID_USER_OFFSET;
+        if (appId >= AID_APP_START && appId <= AID_APP_END) {
+            const int32_t sdkSandboxUid = uid + (AID_SDK_SANDBOX_PROCESS_START - AID_APP_START);
+            const int32_t pccComponentUid = uid + (AID_PCC_COMPONENT_PROCESS_START - AID_APP_START);
+            if (options.usedUids.contains(sdkSandboxUid) ||
+                options.usedUids.contains(pccComponentUid)) {
+                return false;
+            }
+        }
+    }
+    return true;
 }
 
 }  // namespace
@@ -339,17 +362,14 @@ size_t UidMap::getBytesUsed() const {
 }
 
 void UidMap::writeUidMapSnapshot(int64_t timestamp, const UidMapOptions& options,
-                                 const std::set<int32_t>& interestingUids,
                                  map<string, int>* installerIndices, std::set<string>* str_set,
                                  ProtoOutputStream* proto) const {
     std::lock_guard lock(mMutex);
 
-    writeUidMapSnapshotLocked(timestamp, options, interestingUids, installerIndices, str_set,
-                              proto);
+    writeUidMapSnapshotLocked(timestamp, options, installerIndices, str_set, proto);
 }
 
 void UidMap::writeUidMapSnapshotLocked(const int64_t timestamp, const UidMapOptions& options,
-                                       const std::set<int32_t>& interestingUids,
                                        map<string, int>* installerIndices,
                                        std::set<string>* str_set, ProtoOutputStream* proto) const {
     int curInstallerIndex = 0;
@@ -357,8 +377,7 @@ void UidMap::writeUidMapSnapshotLocked(const int64_t timestamp, const UidMapOpti
     proto->write(FIELD_TYPE_INT64 | FIELD_ID_SNAPSHOT_TIMESTAMP, (long long)timestamp);
     for (const auto& [keyPair, appData] : mMap) {
         const auto& [uid, packageName] = keyPair;
-        if (omitUid(uid, packageName, options) ||
-            (!interestingUids.empty() && interestingUids.find(uid) == interestingUids.end())) {
+        if (omitUid(uid, packageName, options)) {
             continue;
         }
         uint64_t token = proto->start(FIELD_TYPE_MESSAGE | FIELD_COUNT_REPEATED |
@@ -480,9 +499,7 @@ void UidMap::appendUidMap(const int64_t timestamp, const ConfigKey& key,
     // Write snapshot from current uid map state.
     uint64_t snapshotsToken =
             proto->start(FIELD_TYPE_MESSAGE | FIELD_COUNT_REPEATED | FIELD_ID_SNAPSHOTS);
-    writeUidMapSnapshotLocked(timestamp, options,
-                              std::set<int32_t>() /*empty uid set means including every uid*/,
-                              &installerIndices, str_set, proto);
+    writeUidMapSnapshotLocked(timestamp, options, &installerIndices, str_set, proto);
     proto->end(snapshotsToken);
 
     vector<string> installers(installerIndices.size(), "");
